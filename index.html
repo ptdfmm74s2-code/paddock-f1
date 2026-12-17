@@ -588,7 +588,7 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .wtop, .radiodock { border-radius: 18px; }
 .tower { border-radius: 16px; border-top: 3px solid var(--red); }
 .tower-head { background: linear-gradient(180deg, var(--r1), var(--r2)); font-weight: 800; letter-spacing: .04em; }
-.mon { border-radius: 14px; border-color: #26304a; }
+.mon { border-radius: 14px; border-color: #26304a; background: transparent; }  /* la vue 3D est dessinée derrière : le cadre doit rester transparent */
 .mon-head { background: #0a0e18; border-bottom-color: #1d2638; }
 .mon-head .lbl, .hud-box .k, .rcpanel .kicker { color: var(--lbl); letter-spacing: .18em; }
 .mon-head select { border-radius: 10px; border-color: var(--kl); background: var(--k2); }
@@ -7045,7 +7045,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · écuries sur deux lignes égales';
+const APP_VER = '17 déc. · écrans ingénieur sans voile noir';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
