@@ -572,7 +572,10 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 @media (max-width: 560px) { .tmtiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; } .tmtile { border-radius: 11px; } .tmtile span { font-size: 9px; } .tmtile.lg img { top: 5%; bottom: 14%; left: 5%; right: 5%; width: 90%; height: 81%; } .tmtile.lg span { font-size: 0; padding: 0; height: 5px; border-top-width: 2px; } .tmdrop { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .gpflags { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; } .gpdrop { grid-template-columns: minmax(0, 1fr); } .gpdrop canvas { height: 170px; } }
 .screen:not(.race) .stepper .btn { font-size: 13px; min-width: 64px; }
-.screen:not(.race) .hero { background: none; position: relative; overflow: hidden; padding-bottom: max(190px, 24vh); }
+.screen:not(.race) .hero { background: none; position: relative; overflow: hidden; padding-top: max(24px, env(safe-area-inset-top)); padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+/* accueil : bloc centré au milieu de l'écran et un peu plus grand sur iPad et ordinateur */
+@media (min-width: 700px) and (min-height: 600px) { .screen:not(.race) .hero-in { zoom: 1.1; } }
+@media (orientation: landscape) { .screen:not(.race) .hero::before { bottom: calc(3vh - 70px) !important; } .screen:not(.race) .hero::after { bottom: calc(3vh - 110px) !important; } }
 .screen:not(.race) .stickybar { background: linear-gradient(transparent, rgba(11, 12, 16, .9) 40%); }
 .screen:not(.race) .hero::before, .screen:not(.race) .hero::after { content: ""; position: absolute; left: -12vw; width: max(620px, 62vw); transform: rotate(-16deg); pointer-events: none; }
 .screen:not(.race) .hero::before { bottom: 3vh; height: 30px; background: linear-gradient(90deg, var(--r2), var(--r1)); box-shadow: 0 4px 0 var(--rl); }
@@ -7076,7 +7079,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · course à deux centrée';
+const APP_VER = '18 déc. · accueil centré';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
