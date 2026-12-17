@@ -546,6 +546,10 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .tmtile { aspect-ratio: 1; padding: 0; border-radius: 16px; overflow: hidden; border: 2px solid var(--kl); box-shadow: 0 3px 0 #04060b; cursor: pointer; position: relative; transition: transform .12s, border-color .12s;
   background: linear-gradient(225deg, var(--b) 0 14%, var(--a) 14% 27%, var(--a2) 27% 33%, var(--b) 33%); }
 .tmtile span { position: absolute; left: 8px; right: 8px; bottom: 8px; text-align: left; font-style: italic; font-weight: 900; font-size: 15px; line-height: 1.02; text-transform: uppercase; color: var(--t); text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.tmtile.lg { background: #fff; }
+.tmtile.lg img { position: absolute; left: 8%; right: 8%; top: 6%; bottom: 30%; width: 84%; height: 64%; object-fit: contain; pointer-events: none; }
+.tmtile.lg span { left: 0; right: 0; bottom: 0; padding: 5px 8px 6px; background: var(--b); border-top: 3px solid var(--a); font-size: 12.5px; text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tmdrop .tmlogo { width: 100%; max-width: 220px; aspect-ratio: 1.6; object-fit: contain; background: #fff; border-radius: 10px; padding: 8px 12px; box-sizing: border-box; }
 .tmtile:active { transform: scale(.95); }
 .tmtile.open { border-color: #5b8fe6; box-shadow: 0 0 0 3px rgba(91,143,230,.35); }
 .tmtile.on { border-color: var(--r1); box-shadow: 0 0 0 3px rgba(224,26,16,.45), 0 3px 0 #04060b; }
@@ -561,7 +565,7 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .tmdrop .tmdrv i { color: var(--lbl, #8fb8ff); font-style: normal; }
 .tmdrop .gpbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .tmdrop .gpbtns .btn { flex: 1 1 140px; }
-@media (max-width: 560px) { .tmtiles { grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 8px; } .tmtile span { font-size: 13px; } .tmdrop { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .tmtiles { grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 8px; } .tmtile span { font-size: 13px; } .tmtile.lg span { font-size: 10.5px; padding: 3px 5px 4px; } .tmdrop { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .gpflags { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; } .gpdrop { grid-template-columns: minmax(0, 1fr); } .gpdrop canvas { height: 170px; } }
 .screen:not(.race) .stepper .btn { font-size: 13px; min-width: 64px; }
 .screen:not(.race) .hero { background: none; position: relative; overflow: hidden; padding-bottom: max(190px, 24vh); }
@@ -7040,7 +7044,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · choix des écuries en carrés';
+const APP_VER = '17 déc. · logos des écuries';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7106,6 +7110,9 @@ function renderHome() {
 
 /* ---------------- CONFIGURATION ---------------- */
 // carrés des écuries : couleurs de la livrée, texte lisible sur la couleur de fond
+// logos des écuries fournis par le propriétaire du jeu (dossier logos/)
+const TEAM_LOGOS = new Set(['alpine', 'aston', 'audi', 'ferrari', 'haas', 'mclaren', 'mercedes', 'rb', 'redbull', 'williams']);
+const teamLogo = id => TEAM_LOGOS.has(id) ? `logos/${id}.png?v=1` : '';
 function tmTileStyle(tm) {
   const lum = h => { const n = parseInt(String(h).slice(1), 16); return (.299 * (n >> 16 & 255) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
   return `--b:${tm.body};--a:${tm.acc};--a2:${tm.acc2};--t:${lum(tm.body) > .6 ? '#0b0d12' : '#fff'}`;
@@ -7147,7 +7154,7 @@ function renderSetup(kind) {
         ${kind === 'quick' ? `<button class="rolecard ${S.role === 'rc' ? 'on' : ''}" data-role="rc"><b>Direction de course</b><span>Tu es le commissaire : drapeaux, pénalités, départ, drapeau rouge… et tu conduis toi-même la safety car quand tu la sors.</span></button>` : ''}
         ${kind === 'multi' ? `<button class="rolecard ${S.role === 'duo' ? 'on' : ''}" data-role="duo"><b>Deux pilotes</b><span>Vous pilotez tous les deux, coéquipiers dans la même écurie. Chacun a son ingénieur à la radio (l'IA).</span></button>` : ''}
       </div></div>
-      <div class="section" ${S.role === 'rc' ? 'hidden' : ''}><h3>Écurie <span class="gpchosen" id="tm-chosen">· ${esc((TEAMS.find(x => x.id === S.team) || TEAMS[0]).name)}</span></h3><div class="tmtiles" id="tm-tiles">${TEAMS.map(tm => `<button class="tmtile ${tm.id === S.team ? 'on' : ''}" style="${tmTileStyle(tm)}" data-tmt="${tm.id}" aria-label="${esc(tm.name)}"><span>${esc(tm.name)}</span></button>`).join('')}</div></div>
+      <div class="section" ${S.role === 'rc' ? 'hidden' : ''}><h3>Écurie <span class="gpchosen" id="tm-chosen">· ${esc((TEAMS.find(x => x.id === S.team) || TEAMS[0]).name)}</span></h3><div class="tmtiles" id="tm-tiles">${TEAMS.map(tm => `<button class="tmtile ${teamLogo(tm.id) ? 'lg' : ''} ${tm.id === S.team ? 'on' : ''}" style="${tmTileStyle(tm)}" data-tmt="${tm.id}" aria-label="${esc(tm.name)}">${teamLogo(tm.id) ? `<img src="${teamLogo(tm.id)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('lg');this.parentNode.removeChild(this)">` : ''}<span>${esc(tm.name)}</span></button>`).join('')}</div></div>
       ${S.role === 'pilot' || S.role === 'duo' || kind === 'multi' ? `<div class="section"><h3>${S.role === 'pilot' || S.role === 'duo' ? 'Ton pilote' + (S.role === 'duo' ? ' (ton ami prend l\'autre)' : '') : 'Le pilote (ton ami)'}</h3><div class="drvpick">${t.drivers.map((d, i) => `<button class="rolecard ${i === S.drvIdx ? 'on' : ''}" data-drv="${i}"><b>${flagSVG(d.nat)} ${esc(d.name)}</b><span>#${d.n} · ${esc(t.name)}</span></button>`).join('')}</div></div>` : ''}
       ${kind !== 'career' ? `<div class="section"><h3>Grand Prix <span class="gpchosen" id="gp-chosen">· ${esc(TRACKS[S.gp].gp)}</span></h3><div class="gpflags" id="gp-flags">${TRACKS.map((d, i) => `<button class="gptile ${i === S.gp ? 'on' : ''}" data-gpt="${i}" aria-label="${esc(d.gp)}" title="${esc(d.gp)}">${flagSVG(d.flag).replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')}</button>`).join('')}</div></div>` : ''}
       <div class="section"><h3>Options</h3><div class="card opts">
@@ -7179,7 +7186,7 @@ function renderSetup(kind) {
         for (const x of tiles) if (x.offsetTop === top && tiles.indexOf(x) > tiles.indexOf(last)) last = x;
         const box = document.createElement('div'); box.className = 'tmdrop'; box.style.setProperty('--c', tm.color);
         const chosen = tm.id === S.team;
-        box.innerHTML = `${teamCarSVG(tm)}<div class="gpinfo"><h4>${esc(tm.name)}</h4><p>${esc(tm.full)} · Moteur ${esc(tm.engine)}</p><div class="tmdrv">${tm.drivers.map(d => `<span>${flagSVG(d.nat)} ${esc(d.first)} ${esc(d.last)} <i>#${d.n}</i></span>`).join('')}</div><div class="gpbtns"><button class="btn primary" data-ok>${chosen ? 'Écurie choisie' : 'Confirmer cette écurie'}</button><button class="btn" data-no>Annuler</button></div></div>`;
+        box.innerHTML = `${teamCarSVG(tm)}<div class="gpinfo">${teamLogo(tm.id) ? `<img class="tmlogo" src="${teamLogo(tm.id)}" alt="${esc(tm.name)}">` : ''}<h4>${esc(tm.name)}</h4><p>${esc(tm.full)} · Moteur ${esc(tm.engine)}</p><div class="tmdrv">${tm.drivers.map(d => `<span>${flagSVG(d.nat)} ${esc(d.first)} ${esc(d.last)} <i>#${d.n}</i></span>`).join('')}</div><div class="gpbtns"><button class="btn primary" data-ok>${chosen ? 'Écurie choisie' : 'Confirmer cette écurie'}</button><button class="btn" data-no>Annuler</button></div></div>`;
         last.after(box);
         $('[data-no]', box).onclick = close;
         $('[data-ok]', box).onclick = () => {
