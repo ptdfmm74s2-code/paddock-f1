@@ -858,8 +858,10 @@ function buildTrack(def) {
 
   // Trajectoire idéale (extérieur → corde → extérieur)
   let line = new Float32Array(N);
-  for (let i = 0; i < N; i++) line[i] = (hw - 1.6) * Math.tanh(260 * (2 * k40[i] - k40[mod(i - 14, N)] - k40[(i + 14) % N]));
-  line = boxSmooth(line, 8);
+  for (let i = 0; i < N; i++) line[i] = (hw - 1.6) * Math.tanh(140 * (2 * k40[i] - k40[mod(i - 14, N)] - k40[(i + 14) % N]));
+  line = boxSmooth(boxSmooth(line, 8), 6);
+  // pente latérale limitée (≈ 5 cm par mètre) : la voiture change de côté en douceur, comme un vrai pilote
+  { const mx = .05 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
 
   // Côté des stands : vers l'intérieur de la boucle
   let cx = 0, cz = 0; for (let i = 0; i < N; i++) { cx += px[i]; cz += pz[i]; } cx /= N; cz /= N;
@@ -1345,7 +1347,8 @@ class Race {
   placeAI(c) {
     const p = trackPoint(this.T, c.dist + (c.sbv || 0), c.d, this.tmp);
     c.x = p.x; c.z = p.z; c.y = p.y; c.ti = p.i;
-    c.h = p.h - Math.atan2(c.dVel || 0, Math.max(c.v, 6)); // léger lacet lors des changements de ligne
+    // cap = direction réelle du déplacement : tangente de la courbe lisse + lacet du changement de ligne
+    c.h = p.h - Math.atan2(c.latV ?? c.dVel ?? 0, Math.max(c.v, 6));
   }
   autoComp(c) {
     const ideal = idealFor(this.w); if (ideal) return ideal;
@@ -1602,7 +1605,7 @@ class Race {
     if (this.q && !c.pit) { if (c.qPhase === 'out') vt *= .88; else if (c.qPhase === 'in') vt *= .86; }
     if (this.phase !== 'race') vt = 0;
     // voiture juste devant sur la même ligne : on cale sa vitesse en douceur (évite les à-coups de l'anti-chevauchement)
-    if (!c.pit && n > 1) { const a = act[(c.ix + 1) % n]; if (a !== c && !a.pit) { const gap = mod(a.s - c.s, L); if (gap < 14 && Math.abs(a.d - c.d) < 2.1) vt = Math.min(vt, Math.max(0, a.v + (gap - 7) * 1.3)); } }
+    if (!c.pit && n > 1) for (let k = 1; k <= Math.min(3, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L); if (gap < 15 && Math.abs(a.d - c.d) < 2.4) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3)); }
     // dynamique longitudinale
     if (!c.pit && T.vp[idx] > 70) vt *= 1 + (((c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf)) - 1) * .5;
     if (vt > c.v) { c.v = Math.min(vt, c.v + aAccE(c.v, c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf) * dt * 1.05); c.thr = 1; c.brk = 0; }
@@ -1610,24 +1613,41 @@ class Race {
     c.dist += c.v * dt;
     // anti-chevauchement
     if (!c.pit && n > 1) {
-      const a = act[(c.ix + 1) % n];
-      if (a !== c && !a.pit) { const gap = mod(a.s - (c.s + c.v * dt), L); if (gap < 5.3 && Math.abs(a.d - c.d) < 1.9) { c.dist -= (5.3 - gap); c.sbv = Math.min(2, (c.sbv || 0) + (5.3 - gap)); c.v = Math.min(c.v, a.v); } }
+      for (let k = 1; k <= Math.min(3, n - 1); k++) {
+        const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue;
+        const gap = mod(a.s - (c.s + c.v * dt), L); if (gap > 12) break;
+        if (gap < 5.9 && Math.abs(a.d - c.d) < 2.15) { c.dist -= (5.9 - gap); c.sbv = Math.min(2, (c.sbv || 0) + (5.9 - gap)); c.v = Math.min(c.v, a.v); }
+        // le recalage affiché ne doit jamais faire entrer la voiture dans celle de devant
+        if (c.sbv && Math.abs(a.d - c.d) < 2.15) c.sbv = Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - 5.9));
+      }
     }
     // recalage affiché progressivement (pas de saut visible)
     if (c.sbv) { c.sbv *= Math.exp(-dt * 5); if (c.sbv < .01) c.sbv = 0;
     }
     // déplacement latéral progressif (accélération latérale limitée) : trajectoire fluide, sans zigzag
+    const dStart = c.d;
     if (dTarget != null) {
       const want = clamp((dTarget - c.d) * 1.6, -4, 4), dv = c.dVel || 0;
       c.dVel = dv + clamp(want - dv, -7 * dt, 7 * dt);
       c.d += c.dVel * dt;
     } else c.dVel = 0;
     // pas de chevauchement latéral entre deux voitures côte à côte
-    if (!c.pit && n > 1) for (const k of [1, -1, 2, -2]) {
-      const o = act[(c.ix + k + n) % n]; if (o === c || o.pit || o.isPlayer && o.manual) continue;
-      const gap = mod(o.s - c.s + L / 2, L) - L / 2; if (Math.abs(gap) > 5.1) continue;
-      const dd = c.d - o.d; if (Math.abs(dd) < 1.95) { const sg = Math.sign(dd) || (c.ix > o.ix ? 1 : -1); c.d = o.d + sg * 1.95; if (Math.sign(c.dVel) === -sg) c.dVel = 0; c.ovT = Math.min(c.ovT, .2); }
+    if (!c.pit && n > 1) for (const k of [1, -1, 2, -2, 3, -3]) {
+      const o = act[(c.ix + k + n) % n]; if (o === c || o.pit) continue;
+      const gap = mod(o.s - c.s + L / 2, L) - L / 2; if (Math.abs(gap) > 5.8) continue;
+      const dd = c.d - o.d;
+      if (Math.abs(dd) < 2.35) {
+        const sg = Math.sign(dd) || (c.ix > o.ix ? 1 : -1);
+        // écart en douceur jusqu'à 2,35 m entre les axes, jamais moins de 2,05 m (les voitures ne se touchent pas)
+        c.d += sg * Math.min(2.35 - Math.abs(dd), 3.5 * dt);
+        if (Math.abs(c.d - o.d) < 2.05) c.d = o.d + sg * 2.05;
+        c.d = clamp(c.d, -T.hw - 1, T.hw + 1);
+        if (Math.sign(c.dVel) === -sg) c.dVel *= Math.exp(-dt * 10);
+        c.ovT = Math.min(c.ovT, .2);
+      }
     }
+    // vitesse latérale réellement suivie, lissée : le cap de la voiture suit son vrai mouvement
+    { const lv = dt > 0 ? (c.d - dStart) / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -6, 6) - (c.latV ?? lv)) * Math.min(1, dt * 8); }
     this.placeAI(c);
     c.slide = 0;
   }
@@ -1931,7 +1951,13 @@ const Res = {
   R: null, pr: 1, max: 1, min: 1, acc: 0, n: 0, hold: 0,
   init(R, Q) {
     const dpr = window.devicePixelRatio || 1;
-    this.R = R; this.max = Math.min(dpr, [1.25, 1.6, 2, 3][Q] || 1.6); this.min = Math.min(this.max, Q >= 2 ? 1.25 : 1);
+    this.R = R;
+    if (Q >= 4) {
+      // 4K : environ 3840 × 2160 pixels rendus, quel que soit l'écran (suréchantillonnage sur iPad et téléphone)
+      const px = Math.max(1, window.innerWidth * window.innerHeight), lim = R.capabilities.maxTextureSize || 4096;
+      this.max = Math.max(dpr, Math.min(3.5, Math.sqrt(3840 * 2160 / px), lim / Math.max(window.innerWidth, window.innerHeight)));
+      this.min = Math.min(this.max, Math.max(1.5, dpr * .75));
+    } else { this.max = Math.min(dpr, [1.25, 1.6, 2, 3][Q] || 1.6); this.min = Math.min(this.max, Q >= 2 ? 1.25 : 1); }
     this.pr = this.max; this.acc = 0; this.n = 0; this.hold = 3;
     R.setPixelRatio(this.pr); R.setSize(window.innerWidth, window.innerHeight, false);
   },
@@ -2259,7 +2285,7 @@ class World {
     this.sunDir = sd.clone();
     this.sun.position.copy(sd).multiplyScalar(400); s.add(this.sun); s.add(this.sun.target);
     Res.init(R, Q);
-    if (Q >= 2) { this.sun.castShadow = true; const sc = this.sun.shadow.camera; const ext = Q >= 3 ? 90 : 110; sc.left = sc.bottom = -ext; sc.right = sc.top = ext; sc.near = 10; sc.far = 1000; this.sun.shadow.mapSize.set(Q >= 3 ? 4096 : 2048, Q >= 3 ? 4096 : 2048); this.sun.shadow.bias = -.0004; this.sun.shadow.normalBias = .02; }
+    if (Q >= 2) { this.sun.castShadow = true; const sc = this.sun.shadow.camera; const ext = Q >= 3 ? 90 : 110; sc.left = sc.bottom = -ext; sc.right = sc.top = ext; sc.near = 10; sc.far = 1000; { const sm = Q >= 4 ? Math.min(matchMedia('(pointer: coarse)').matches ? 4096 : 8192, renderer ? renderer.capabilities.maxTextureSize : 4096) : Q >= 3 ? 4096 : 2048; this.sun.shadow.mapSize.set(sm, sm); } this.sun.shadow.bias = -.0004; this.sun.shadow.normalBias = .02; }
     this.envRain = -1; this.updateSky(0, 0, true);
     this.buildTrack(); this.buildScenery(); if (this.kit) this.buildKitExtras();
     this.cars = new Map();
@@ -2912,8 +2938,10 @@ class World {
       if (m.comp !== c.comp) { m.comp = c.comp; if (m.sides && m.sides.length) { const sm = WheelGLB.sideMat(c.comp); m.sides.forEach(x => x.material = sm); } if (m.hq) { m.ringMat.map = sidewallTex(c.comp); m.ringMat.map.encoding = THREE.sRGBEncoding; m.ringMat.needsUpdate = true; } else m.ringMat.color.set(COMP[c.comp].c).convertSRGBToLinear(); }
       // roues qui tournent et braquent
       m.spin = (m.spin + (c.v + (c.rv || 0)) * dt / .37) % (Math.PI * 2);
-      const st0 = c.manual ? -(c.steer || 0) * .35 : -Math.atan(3.6 * (T.k[c.ti] || 0)) * 1.2;
-      m.stS = m.stS === undefined ? st0 : m.stS + (st0 - m.stS) * (1 - Math.exp(-dt * (c.manual ? 30 : 8)));
+      let st0;
+      if (c.manual) st0 = -(c.steer || 0) * .35;
+      else { const pv = m.hPrev === undefined ? m.hs : m.hPrev; const dh = ((m.hs - pv + Math.PI * 3) % (Math.PI * 2)) - Math.PI; m.hPrev = m.hs; const yr = dt > 0 ? dh / dt : 0; st0 = c.v > 1 ? Math.atan(3.6 * yr / Math.max(c.v, 5)) * 1.15 : (m.stS || 0); }
+      m.stS = m.stS === undefined ? st0 : m.stS + (st0 - m.stS) * (1 - Math.exp(-dt * (c.manual ? 30 : 6)));
       const st = m.stS;
       m.wheels.forEach((wh, k) => { wh.w.rotation.x = m.spin; if (k < 2) wh.pivot.rotation.y = clamp(st, -.4, .4); });
       // le volant tourne avec la direction
@@ -6909,7 +6937,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · nouveau design partout et image plus nette';
+const APP_VER = '17 déc. · IA plus réaliste sans contact et option 4K';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7001,7 +7029,7 @@ function renderSetup(kind) {
         ${S.role === 'pilot' || S.role === 'duo' || kind === 'multi' ? `<div class="opt"><label>Niveau des adversaires</label><div class="seg" id="o-ai">${AI_LV.map((x, i) => `<button data-v="${i}" class="${S.ai === i ? 'on' : ''}">${x.n}</button>`).join('')}</div></div>
         <div class="opt"><label>Aides au pilotage</label><div class="seg" id="o-as">${ASSISTS.map((x, i) => `<button data-v="${i}" class="${S.assist === i ? 'on' : ''}" title="${x.d}">${x.n}</button>`).join('')}</div></div>` : ''}
         <div class="opt"><label>Voix à la radio</label><div class="seg" id="o-voice"><button data-v="1" class="${p.voice ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.voice ? 'on' : ''}">Texte seul</button></div></div>
-        <div class="opt"><label>Qualité graphique</label><div class="seg" id="o-q">${['Basse', 'Moyenne', 'Haute', 'Ultra'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+        <div class="opt"><label>Qualité graphique</label><div class="seg" id="o-q">${['Basse', 'Moyenne', 'Haute', 'Ultra', '4K'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
         <div class="opt"><label>Pilotes et ingénieurs aidés par l'IA</label><div class="seg" id="o-iai"><button data-v="1" class="${p.ai !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.ai === false ? 'on' : ''}">Non</button></div></div>
         <div class="opt"><label>Radio des autres écuries</label><div class="seg" id="o-oth"><button data-v="1" class="${p.others ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.others ? 'on' : ''}">Non</button></div></div>
       </div></div>
@@ -7758,8 +7786,8 @@ function settingsModal(onClose) {
         <div class="opt"><label>Micro toujours prêt</label><div class="seg" id="st-mk"><button data-v="1" class="${p.micKeep !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.micKeep === false ? 'on' : ''}">Non</button></div></div>
         <p class="muted" style="font-size:13px;margin:0">Oui : pas de gel quand tu appuies sur le micro. Si les voix sont hachées sur ton iPad, mets Non : les voix sont plus fluides, mais un court gel peut revenir à chaque appui.</p>
         <div class="opt"><label>Voix à la radio</label><div class="seg" id="st-v"><button data-v="1" class="${p.voice ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.voice ? 'on' : ''}">Texte seul</button></div></div>
-        <div class="opt"><label>Qualité graphique</label><div class="seg" id="st-q">${['Basse', 'Moyenne', 'Haute', 'Ultra'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
-        <p class="muted" style="font-size:13px;margin:0">Haute : ombres, herbe, public animé, image nette sur écran Retina. Ultra : ombres plus fines, pleine résolution et plus de décor (iPad récent ou ordinateur). Si l'appareil ralentit, la netteté baisse un peu toute seule. Appliqué à la prochaine course.</p>
+        <div class="opt"><label>Qualité graphique</label><div class="seg" id="st-q">${['Basse', 'Moyenne', 'Haute', 'Ultra', '4K'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+        <p class="muted" style="font-size:13px;margin:0">Haute : ombres, herbe, public animé, image nette sur écran Retina. Ultra : ombres plus fines, pleine résolution et plus de décor (iPad récent ou ordinateur). 4K : image calculée en 3840 × 2160 puis affinée à l'écran, ombres très fines (iPad Pro, iPhone récent ou ordinateur puissant). Si l'appareil ralentit, la netteté baisse un peu toute seule. Appliqué à la prochaine course.</p>
         <div class="opt"><label>Style de piste</label><div class="seg" id="st-ts"><button data-v="model" class="${p.trackStyle !== 'real' ? 'on' : ''}">Modèle importé</button><button data-v="real" class="${p.trackStyle === 'real' ? 'on' : ''}">Classique</button></div></div>
         <p class="muted" style="font-size:13px;margin:0">Modèle importé : asphalte sombre, lignes blanches, bande violette sur les bords, vibreurs noir et blanc, herbe et gravier de « Cartoon Race Track - Oval » (RCC Design, CC BY 4.0), sur les vrais tracés. Appliqué à la prochaine course.</p>
         <div class="opt"><label>Décor</label><div class="seg" id="st-dc"><button data-v="kit" class="${p.decor !== 'classic' ? 'on' : ''}">Modèle importé</button><button data-v="classic" class="${p.decor === 'classic' ? 'on' : ''}">Classique</button></div></div>
