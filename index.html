@@ -523,6 +523,26 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .screen:not(.race) .gpbtn { border: 1px solid var(--kl); border-radius: 16px; background: #121826; box-shadow: 0 3px 0 #04060b; padding: 9px 12px; }
 .screen:not(.race) .gpbtn.on { border-color: #5b8fe6; background: linear-gradient(180deg, var(--b1), var(--b2)); box-shadow: 0 3px 0 var(--bl); }
 .screen:not(.race) .gpbtn.on small { color: #e2eaf8; }
+/* choix du circuit : drapeaux carrés, puis volet déroulant avec le tracé et confirmation */
+.gpflags { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 10px; }
+.gptile { aspect-ratio: 1; padding: 0; border-radius: 14px; overflow: hidden; border: 2px solid var(--kl); background: #121826; box-shadow: 0 3px 0 #04060b; cursor: pointer; transition: transform .12s, border-color .12s; }
+.gptile svg { width: 100%; height: 100%; display: block; }
+.gptile:active { transform: scale(.95); }
+.gptile.open { border-color: #5b8fe6; box-shadow: 0 0 0 3px rgba(91,143,230,.35); }
+.gptile.on { border-color: var(--r1); box-shadow: 0 0 0 3px rgba(224,26,16,.4), 0 3px 0 #04060b; }
+.gpdrop { grid-column: 1 / -1; border: 1px solid var(--kl); border-top: 3px solid var(--r1); border-radius: 14px; background: linear-gradient(180deg, #131a28, #0d121c); padding: 14px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: center; animation: gpdrop .24s ease-out; transform-origin: top; scroll-margin-bottom: 120px; scroll-margin-top: 20px; }
+@keyframes gpdrop { from { opacity: 0; transform: scaleY(.85) translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .gpdrop { animation: none; } }
+.gpdrop canvas { width: 100%; height: 210px; display: block; background: radial-gradient(circle at 50% 50%, #1a2233, #0b0f18 75%); border-radius: 10px; }
+.gpdrop .gpinfo { display: grid; gap: 8px; }
+.gpdrop .gpinfo h4 { margin: 0; font-style: italic; font-weight: 900; font-size: 26px; line-height: 1.05; display: flex; gap: 10px; align-items: center; }
+.gpdrop .gpinfo h4 .flg { width: 42px; height: 28px; flex: none; }
+.gpdrop .gpinfo p { margin: 0; color: var(--muted); font-size: 14.5px; }
+.gpdrop .gpinfo .gpfacts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-weight: 800; font-size: 14px; color: var(--lbl, #8fb8ff); }
+.gpdrop .gpbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.gpdrop .gpbtns .btn { flex: 1 1 140px; }
+.gpchosen { color: var(--ink); font-style: italic; text-transform: none; letter-spacing: 0; }
+@media (max-width: 560px) { .gpflags { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; } .gpdrop { grid-template-columns: minmax(0, 1fr); } .gpdrop canvas { height: 170px; } }
 .screen:not(.race) .stepper .btn { font-size: 13px; min-width: 64px; }
 .screen:not(.race) .hero { background: none; position: relative; overflow: hidden; padding-bottom: max(190px, 24vh); }
 .screen:not(.race) .stickybar { background: linear-gradient(transparent, rgba(11, 12, 16, .9) 40%); }
@@ -7000,7 +7020,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · vraie trajectoire F1 : extérieur, corde, extérieur';
+const APP_VER = '17 déc. · choix du circuit par drapeaux';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7083,7 +7103,7 @@ function renderSetup(kind) {
       </div></div>
       <div class="section" ${S.role === 'rc' ? 'hidden' : ''}><h3>Écurie</h3><div class="teamgrid">${TEAMS.map(tm => `<button class="teamcard ${tm.id === S.team ? 'on' : ''}" style="--c:${tm.color}" data-team="${tm.id}"><b>${esc(tm.name)}</b><small>${esc(tm.full)}<br>${tm.drivers.map(d => flagSVG(d.nat) + ' ' + esc(d.last) + ' #' + d.n).join(' · ')}<br>Moteur ${esc(tm.engine)}</small></button>`).join('')}</div></div>
       ${S.role === 'pilot' || S.role === 'duo' || kind === 'multi' ? `<div class="section"><h3>${S.role === 'pilot' || S.role === 'duo' ? 'Ton pilote' + (S.role === 'duo' ? ' (ton ami prend l\'autre)' : '') : 'Le pilote (ton ami)'}</h3><div class="drvpick">${t.drivers.map((d, i) => `<button class="rolecard ${i === S.drvIdx ? 'on' : ''}" data-drv="${i}"><b>${flagSVG(d.nat)} ${esc(d.name)}</b><span>#${d.n} · ${esc(t.name)}</span></button>`).join('')}</div></div>` : ''}
-      ${kind !== 'career' ? `<div class="section"><h3>Grand Prix</h3><div class="gpgrid">${TRACKS.map((d, i) => `<button class="gpbtn ${i === S.gp ? 'on' : ''}" data-gp="${i}"><b>${flagSVG(d.flag)} ${esc(d.gp)}</b><small>${esc(d.city)} · ${(d.len / 1000).toFixed(3).replace('.', ',')} km</small></button>`).join('')}</div></div>` : ''}
+      ${kind !== 'career' ? `<div class="section"><h3>Grand Prix <span class="gpchosen" id="gp-chosen">· ${esc(TRACKS[S.gp].gp)}</span></h3><div class="gpflags" id="gp-flags">${TRACKS.map((d, i) => `<button class="gptile ${i === S.gp ? 'on' : ''}" data-gpt="${i}" aria-label="${esc(d.gp)}" title="${esc(d.gp)}">${flagSVG(d.flag).replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')}</button>`).join('')}</div></div>` : ''}
       <div class="section"><h3>Options</h3><div class="card opts">
         ${kind !== 'career' ? `<div class="opt"><label>Voitures de l'ordinateur <small class="muted" id="o-aic-t">(${aicTxt(S)})</small></label><div class="stepper" id="o-aic"><button class="btn small" data-d="-1">Moins</button><input type="range" min="${S.role === 'rc' ? 2 : 0}" max="${S.role === 'rc' ? 22 : 20}" step="1" value="${S.aic ?? 20}" aria-label="Nombre de voitures de l'ordinateur"><b class="num">${S.aic ?? 20}</b><button class="btn small" data-d="1">Plus</button></div></div>` : ''}
         <div class="opt"><label>Durée des courses</label><div class="seg" id="o-dist">${DISTS.map(x => `<button data-v="${x.k}" class="${S.dist === x.k ? 'on' : ''}">${x.n}</button>`).join('')}</div></div>
@@ -7102,7 +7122,32 @@ function renderSetup(kind) {
     $$('[data-role]', el).forEach(b => b.onclick = () => { S.role = b.dataset.role; draw(); });
     $$('[data-team]', el).forEach(b => b.onclick = () => { S.team = b.dataset.team; S.drvIdx = 0; draw(); });
     $$('[data-drv]', el).forEach(b => b.onclick = () => { S.drvIdx = +b.dataset.drv; draw(); });
-    $$('[data-gp]', el).forEach(b => b.onclick = () => { S.gp = +b.dataset.gp; draw(); });
+    // circuit : un appui sur un drapeau ouvre un volet sous sa rangée (tracé, infos), puis on confirme
+    const gpGrid = $('#gp-flags');
+    if (gpGrid) {
+      const tiles = $$('[data-gpt]', gpGrid);
+      const close = () => { $$('.gpdrop', gpGrid).forEach(x => x.parentNode.removeChild(x)); tiles.forEach(t => t.classList.toggle('open', false)); };
+      tiles.forEach(t => t.onclick = () => {
+        const i = +t.dataset.gpt, d = TRACKS[i];
+        if (t.classList.contains('open')) { close(); return; }
+        close(); t.classList.add('open');
+        // fin de la rangée du drapeau touché : le volet s'insère juste après
+        const top = t.offsetTop; let last = t;
+        for (const x of tiles) if (x.offsetTop === top && tiles.indexOf(x) > tiles.indexOf(last)) last = x;
+        const box = document.createElement('div'); box.className = 'gpdrop';
+        const chosen = i === S.gp;
+        box.innerHTML = `<canvas aria-label="Tracé du circuit"></canvas><div class="gpinfo"><h4>${flagSVG(d.flag)} ${esc(d.gp)}</h4><p>${esc(d.name)} · ${esc(d.city)}</p><div class="gpfacts"><span>${(d.len / 1000).toFixed(3).replace('.', ',')} km</span><span>${d.laps} tours</span></div><div class="gpbtns"><button class="btn primary" data-ok>${chosen ? 'Circuit choisi' : 'Confirmer ce circuit'}</button><button class="btn" data-no>Annuler</button></div></div>`;
+        last.after(box);
+        requestAnimationFrame(() => drawPreview($('canvas', box), d));
+        $('[data-no]', box).onclick = close;
+        $('[data-ok]', box).onclick = () => {
+          S.gp = i; tiles.forEach(x => x.classList.toggle('on', x === t));
+          const c = $('#gp-chosen'); if (c) c.textContent = '· ' + d.gp;
+          close(); toast(`Circuit confirmé : ${d.gp}`);
+        };
+        requestAnimationFrame(() => box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      });
+    }
     // nombre exact de voitures de l'ordinateur (0 à 20)
     const st = $('#o-aic');
     if (st) {
