@@ -7044,7 +7044,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · logos des écuries';
+const APP_VER = '17 déc. · logos Cadillac et Racing Bulls';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7111,8 +7111,8 @@ function renderHome() {
 /* ---------------- CONFIGURATION ---------------- */
 // carrés des écuries : couleurs de la livrée, texte lisible sur la couleur de fond
 // logos des écuries fournis par le propriétaire du jeu (dossier logos/)
-const TEAM_LOGOS = new Set(['alpine', 'aston', 'audi', 'ferrari', 'haas', 'mclaren', 'mercedes', 'rb', 'redbull', 'williams']);
-const teamLogo = id => TEAM_LOGOS.has(id) ? `logos/${id}.png?v=1` : '';
+const TEAM_LOGOS = new Set(['alpine', 'aston', 'audi', 'ferrari', 'haas', 'mclaren', 'mercedes', 'rb', 'redbull', 'williams', 'cadillac']);
+const teamLogo = id => TEAM_LOGOS.has(id) ? `logos/${id}.png?v=2` : '';
 function tmTileStyle(tm) {
   const lum = h => { const n = parseInt(String(h).slice(1), 16); return (.299 * (n >> 16 & 255) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
   return `--b:${tm.body};--a:${tm.acc};--a2:${tm.acc2};--t:${lum(tm.body) > .6 ? '#0b0d12' : '#fff'}`;
