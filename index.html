@@ -457,6 +457,32 @@ input, select, textarea { font-size: max(16px, 1em) !important; }
 .stepper input[type=range] { width: min(260px, 40vw); accent-color: var(--red); }
 .stepper b { min-width: 2ch; text-align: center; font-size: 20px; }
 .stepper .btn { min-width: 44px; font-size: 22px; font-weight: 900; }
+.rctop { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 210px; right: 322px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; align-items: center; z-index: 5; }
+.rctop .btn, .rctop .seg { background: rgba(16, 20, 27, .88); }
+.rcstat { background: rgba(8, 10, 14, .88); border-radius: 6px; padding: 6px 10px; font-weight: 900; font-size: 14px; display: flex; align-items: center; gap: 8px; letter-spacing: .03em; }
+.rcstat .flg { width: 26px; height: 18px; }
+.rcpanel { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); width: 302px; background: rgba(8, 10, 14, .88); border-radius: 8px; overflow: auto; padding: 8px; z-index: 5; font-size: 13px; -webkit-overflow-scrolling: touch; }
+.rcpanel.drive { bottom: auto; max-height: calc(100% - 40vh - 50px); }
+.rcpanel.min { bottom: auto; }
+.rcpanel.min .rcbody { display: none; }
+.rchead { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.rchead b { font-size: 13px; letter-spacing: .06em; display: flex; align-items: center; gap: 6px; }
+.rcpanel .kicker { margin: 10px 0 5px; }
+.rcpanel .flaggrid { grid-template-columns: 1fr 1fr; gap: 5px; }
+.rcpanel .flaggrid.three { grid-template-columns: 1fr 1fr 1fr; }
+.rcpanel .flagbtn { font-size: 12.5px; padding: 7px 7px; gap: 6px; }
+.rcpanel .flagbtn .flg { width: 20px; height: 14px; flex: none; }
+.rcpanel .flagbtn.on { outline: 2px solid #ffd400; background: rgba(255, 212, 0, .14); }
+.rcfeed .it { border-left: 3px solid var(--c, #ffd400); padding: 6px 8px; margin-bottom: 6px; background: rgba(255, 255, 255, .05); border-radius: 4px; line-height: 1.35; }
+.rcfeed .acts { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
+.rcfeed .acts .btn { font-size: 12px; padding: 5px 8px; }
+.rcgo { position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%); z-index: 7; font-size: 20px; box-shadow: 0 6px 30px rgba(0, 0, 0, .6); }
+.rcdash { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(8, 10, 14, .86); border-radius: 12px; padding: 8px 14px; display: flex; gap: 14px; align-items: center; z-index: 5; max-width: min(520px, calc(100% - 2 * clamp(76px, 13vw, 150px) - 60px)); }
+.rcdash .spd { font-size: 34px; font-weight: 900; line-height: .9; text-align: right; min-width: 80px; }
+.rcdash .spd small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; }
+.rcdash .rcinfo { display: grid; gap: 2px; font-size: 13px; }
+.rcdash .rcinfo b { color: #ffb000; letter-spacing: .05em; }
+@media (max-width: 820px) { .rcpanel { width: 236px; } .rctop { left: 10px; right: 254px; top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 6px); } .rcpanel.drive { max-height: 44vh; } }
 </style>
 </head>
 <body>
@@ -506,6 +532,7 @@ TEAMS.forEach((t, ti) => t.drivers.forEach((d, di) => { d.team = t; d.ti = ti; d
 const ALL_DRIVERS = TEAMS.flatMap(t => t.drivers);
 const DRV = Object.fromEntries(ALL_DRIVERS.map(d => [d.code, d]));
 const TEAM = Object.fromEntries(TEAMS.map(t => [t.id, t]));
+TEAM.rc = { id: 'rc', name: 'Direction de course', full: 'Direction de course', color: '#f5c400', ink: '#111', drivers: [], engine: '—' };
 
 const COMP = {
   S: { n: 'Tendre', short: 'S', c: '#FF2A2A', off: -0.65, wr: 3.6 },
@@ -827,6 +854,7 @@ class Race {
   constructor(o) {
     this.T = o.T; this.laps = o.laps; this.role = o.role; this.session = o.session || 'race';
     this.myTeam = o.team; this.myDrv = o.drv || null;
+    this.rcHuman = o.role === 'rc'; // le joueur est le directeur de course
     this.aiOff = o.aiOff || 0; this.assist = o.assist ?? 1; this.wearScale = o.wearScale || 1;
     this.realLaps = o.realLaps || o.laps;
     this.weather = o.weather || { segs: [] };
@@ -1010,6 +1038,7 @@ class Race {
     const T = this.T, slow = this.q ? 0 : Math.random() < .05 ? rand(1.5, 5) : 0;
     const fix = !this.q && c.dmg > 12 ? (c.dmg > 45 ? rand(9, 13) : rand(5, 7)) : 0; // changement d'aileron avant / réparations
     if (this.rc && this.rc.red && c.redSlot != null) { c.pit = { done: false, t: 0, dur: Infinity, slow: 0, fix: 0, red: true, box: c.redSlot }; c.lastPitLap = c.lapsDone; this.ev.push({ k: 'pitin', c, red: true }); return; }
+    if (c.penPit && !this.q) { c.pit = { done: c.penPit === 'dt', t: 0, dur: c.penPit === 'sg' ? 10 : 0, slow: 0, fix: 0, pen: c.penPit, box: T.box0 + TEAMS.indexOf(c.team) * 20 }; c.lastPitLap = c.lapsDone; this.ev.push({ k: 'pitin', c }); return; }
     c.pit = { done: false, t: 0, dur: this.q ? 1 : Math.max(1.8, 2.3 + rand(0, .5) - (c.team === this.myTeam ? this.pitUpg * .15 : 0) + slow) + fix, slow, fix, box: this.q ? c.qBox : T.box0 + TEAMS.indexOf(c.team) * 20 };
     c.lastPitLap = c.lapsDone;
     this.ev.push({ k: 'pitin', c });
@@ -1028,6 +1057,7 @@ class Race {
     if (rc.red && rc.auto && rc.auto.k === 'red') { const wait = this.cars.some(c => !c.dnf && !c.fin && c.redStop && !c.redIn); if (wait) rc.auto.until = Math.max(rc.auto.until, this.t + 12); }
     // tant qu'une voiture attend la grue (ou est en train d'être dégagée), la neutralisation continue
     if (rc.auto && this.cars.some(c => c.dnf && !c.dsq && !c.pit && !c.fin && !(c.rec && c.rec.done))) rc.auto.until = Math.max(rc.auto.until, this.t + 6);
+    if (this.rcHuman) this.rcInvStep();
     if (!this.nextInc) this.nextInc = T.T0 * rand(1.5, 4);
     if (this.t < this.nextInc || rc.flag !== 'green' || rc.auto || rc.pending || lead.lapsDone < 1 || this.laps - lead.lapsDone < 2) return;
     this.nextInc = this.t + T.T0 * rand(2.5, 6);
@@ -1039,18 +1069,37 @@ class Race {
     if (roll < .45) { // accident
       c.dnf = true; c.crashed = true; c.v *= .3; c.d = Math.sign(c.d || 1) * (T.hw + 2);
       this.ev.push({ k: 'incident', type: 'crash', c, turn });
-      this.setFlag('dyellow', { sector: sec });
-      const r2 = Math.random(), dur = T.T0 * rand(1.4, 2.6);
-      rc.pending = r2 < .55 ? { k: 'sc', at: this.t + 5, dur } : r2 < .85 ? { k: 'vsc', at: this.t + 4, dur: T.T0 * rand(.8, 1.4) } : { k: 'red', at: this.t + 5, dur: 40 };
+      if (!this.rcHuman) {
+        this.setFlag('dyellow', { sector: sec });
+        const r2 = Math.random(), dur = T.T0 * rand(1.4, 2.6);
+        rc.pending = r2 < .55 ? { k: 'sc', at: this.t + 5, dur } : r2 < .85 ? { k: 'vsc', at: this.t + 4, dur: T.T0 * rand(.8, 1.4) } : { k: 'red', at: this.t + 5, dur: 40 };
+      }
     } else if (roll < .75) { // casse mécanique
       c.dnf = true; c.v *= .6;
       this.ev.push({ k: 'incident', type: 'failure', c, turn });
-      if (Math.random() < .45) rc.pending = { k: 'vsc', at: this.t + 3, dur: T.T0 * rand(.6, 1.1) };
+      if (this.rcHuman) { /* le directeur de course décide */ } else if (Math.random() < .45) rc.pending = { k: 'vsc', at: this.t + 3, dur: T.T0 * rand(.6, 1.1) };
       else { this.setFlag('yellow', { sector: sec }); rc.auto = { k: 'yellow', until: this.t + T.T0 * .6 }; }
     } else { // crevaison
       c.punct = true; c.wear = Math.max(c.wear, 80); c.pitReq = true; c.pitComp = this.autoComp(c);
       this.ev.push({ k: 'incident', type: 'puncture', c, turn });
     }
+  }
+  // le directeur de course reçoit aussi des faits de course à juger (contacts, limites de piste, fumée…)
+  rcInvStep() {
+    const T = this.T;
+    if (this.nextInv == null) this.nextInv = T.T0 * rand(1.2, 2.5);
+    if (this.t < this.nextInv) return;
+    this.nextInv = this.t + T.T0 * rand(1.6, 3.6);
+    if (this.rc.flag !== 'green' || this.rc.vsc || !this.order[0] || this.order[0].lapsDone < 1) return;
+    const run = this.order.filter(c => !c.dnf && !c.fin && !c.pit), turn = 1 + Math.floor(Math.random() * 16), roll = Math.random();
+    if (run.length < 2) return;
+    if (roll < .4) {
+      const pairs = run.slice(1).map((c, k) => [c, run[k]]).filter(([a, b]) => b.dist - a.dist < 30);
+      if (!pairs.length) return; const [a, b] = pick(pairs);
+      this.ev.push({ k: 'rcinv', type: 'contact', c: a, o: b, turn });
+    } else if (roll < .7) this.ev.push({ k: 'rcinv', type: 'limits', c: pick(run), turn });
+    else if (roll < .85) { const st = run.filter(c => c.stops > 0); if (!st.length) return; const c = pick(st), o = run[Math.max(0, run.indexOf(c) - 1)]; if (o === c) return; this.ev.push({ k: 'rcinv', type: 'unsafe', c, o, turn }); }
+    else { const c = pick(run); if (Math.random() < .5) c.dnfAt = c.dist + T.L * rand(.6, 1.6); this.ev.push({ k: 'rcinv', type: 'smoke', c, turn }); }
   }
   sectorOf(i) { return 1 + Math.min(2, Math.floor(i / (this.T.N / 3))); }
   flagLimit(c, idx) {
@@ -1077,7 +1126,7 @@ class Race {
       case 'yellow': case 'dyellow': rc.flag = k; rc.sector = o.sector || 1; rc.vsc = false; break;
       case 'vsc': rc.flag = 'vsc'; rc.vsc = true; break;
       case 'vscend': rc.vsc = false; rc.flag = 'green'; break;
-      case 'sc': rc.vsc = false; rc.flag = 'sc'; if (!rc.sc) rc.sc = { kind: 'sc', dist: lead.dist + 260, v: 30, leaving: false }; else rc.sc.leaving = false; break;
+      case 'sc': rc.vsc = false; rc.flag = 'sc'; if (!rc.sc) { rc.sc = { kind: 'sc', dist: lead.dist + 260, v: 30, leaving: false }; if (this.rcHuman) { rc.sc.manual = !(typeof Game !== 'undefined' && Game.prefs && Game.prefs.rcAuto); rc.sc.v = Math.min(lead.v, 40); this.scInit(rc.sc); this.ev.push({ k: 'scout', manual: rc.sc.manual }); } } else rc.sc.leaving = false; break;
       case 'scin': if (rc.sc) rc.sc.leaving = true; break;
       case 'red': {
         rc.flag = 'red'; rc.red = true; rc.vsc = false;
@@ -1093,11 +1142,13 @@ class Race {
         const c = this.cars.find(x => x.code === o.code); if (!c) return;
         rc.drv[c.code] = { k, t: this.t };
         if (k === 'black') { c.dnf = true; c.dsq = true; }
-        if (k === 'bo') { c.pitReq = true; c.pitComp = c.pitComp || this.autoComp(c); }
+        if (k === 'bo') { c.pitReq = true; c.pitComp = c.pitComp || this.autoComp(c); c.dnfAt = Infinity; }
         if (k === 'blue') { c.yieldT = 8; c.yieldSide = 1; }
         break;
       }
       case 'clear': if (o.code) delete rc.drv[o.code]; break;
+      case 'pen5': case 'pen10': { const c = this.cars.find(x => x.code === o.code); if (!c) return; c.pen += k === 'pen5' ? 5 : 10; break; }
+      case 'dt': case 'sg': { const c = this.cars.find(x => x.code === o.code); if (!c || c.dnf || c.fin) return; c.penPit = k; c.pitReq = true; c.pitComp = c.comp; break; }
     }
     rc.lastT = this.t;
     this.ev.push({ k: 'rcflag', f: k, o });
@@ -1126,6 +1177,7 @@ class Race {
     });
     this.cpLead = this.cpLead.map((v, i) => i * (L / NCP) >= Math.min(...run.map(c => c.dist)) ? undefined : v);
     this.restarting = true;
+    if (this.rcHuman) this.holdGrid = true;
     if (this.formOpt) { this.phase = 'formation'; this.fT = 0; for (const c of run) if (!c.isPlayer) c.manual = false; this.ev.push({ k: 'formstart', restart: true }); }
     else { this.phase = 'grid'; this.lightT = 0; this.lights = 0; this.goAt = 5 + rand(.3, 2.2); this.ev.push({ k: 'formend', restart: true }); }
   }
@@ -1138,6 +1190,74 @@ class Race {
     const u = mod(s - (L - T.pitIn), L);
     if ((e.leaving || (med && e.dist - e.start > L * .97)) && e.pu > L - 150 && u < 150) e.gone = true;
     e.pu = u;
+  }
+  // la safety car conduite par le directeur de course (physique simple de voiture de route)
+  scInit(e) {
+    const T = this.T, p = trackPoint(T, e.dist, 0, this.tmp);
+    e.x = p.x; e.z = p.z; e.y = p.y; e.h = p.h; e.ti = p.i; e.d = 0; e.ps = mod(e.dist, T.L); e.rv = 0; e.stF = 0;
+    e.thr = 0; e.brk = 0; e.gear = 3; e.rpm = 4000;
+  }
+  scDrive(e, dt, inp) {
+    const T = this.T, L = T.L;
+    const i = e.ti = nearestIdx(T, e.x, e.z, e.ti, 10);
+    const dx = e.x - T.px[i], dz = e.z - T.pz[i];
+    const lat = dx * T.nx[i] + dz * T.nz[i], al = dx * T.tx[i] + dz * T.tz[i];
+    const s = mod(i * T.ds + al, L);
+    let diff = s - e.ps; if (diff < -L / 2) diff += L; if (diff > L / 2) diff -= L;
+    e.dist += diff; e.dist = Math.round((e.dist - s) / L) * L + s; e.ps = s; e.d = lat;
+    const u = mod(s - (L - T.pitIn), L);
+    // fin de neutralisation : la safety car s'engage dans la voie des stands et disparaît
+    if (e.leaving) e.leaveT = (e.leaveT || 0) + dt;
+    if (e.leaving && (((u < 160 || u > L - 80) && lat * T.pitSide > T.hw * .3) || e.leaveT > 200)) { e.gone = true; return; }
+    const off = Math.abs(lat) > T.hw + 1.4;
+    const g = (1 - this.w * .35) * (off ? .6 : 1);
+    let st = inp.steer || 0, thr = inp.thr || 0, brk = inp.brk || 0;
+    const maxSt = .5 / (1 + e.v / 14) + .015;
+    const kAt = j => Math.abs(T.k[(i + j) % T.N] || 0);
+    if (this.assist >= 1) { // aide au freinage avant les virages
+      const kk = Math.max(kAt(2), kAt(6), kAt(10), kAt(16)), vAllow = Math.sqrt(10.5 * g / Math.max(kk, 1e-4));
+      if (e.v > vAllow + .5) { brk = Math.max(brk, clamp((e.v - vAllow) / 4, .25, 1)); thr = Math.min(thr, .2); }
+    }
+    if (this.assist >= 2) { // direction assistée : suit la piste (et vise l'entrée des stands quand elle rentre)
+      const j = (i + 2) % T.N, want = e.leaving && (u > L - 260 || u < 140) ? T.pitSide * (T.hw + .5) : T.line[i] * .4, eLat = lat - want;
+      const psi = wrapA(Math.atan2(T.tx[j], T.tz[j]) - e.h);
+      const auto = clamp((Math.atan(3.6 * T.k[j]) - psi - Math.atan(2.2 * eLat / (e.v + 3))) / maxSt, -1, 1);
+      st = Math.abs(st) < .05 ? auto : clamp(st * .65 + auto * .45, -1, 1);
+    }
+    e.stF = (e.stF ?? st) + (st - (e.stF ?? st)) * Math.min(1, dt * 10); st = e.stF;
+    const acc = thr * 8.5 * Math.max(0, 1 - e.v / 88) * (off ? .5 : 1) - brk * 11 * Math.min(1, g * 1.1) - (off ? 2 + e.v * .05 : 0) - (thr < .05 && brk < .05 ? .5 + e.v * .012 : 0);
+    e.v = Math.max(0, e.v + acc * dt);
+    if (e.v < .2 && brk > .5 && thr < .1) e.rv = Math.max(-4, (e.rv || 0) - 2.5 * dt);
+    else e.rv = (e.rv || 0) < 0 ? Math.min(0, e.rv + (thr > .1 ? 12 : 4) * dt) : 0;
+    const ve = e.v + e.rv;
+    let r = ve * Math.tan(st * maxSt) / 2.8;
+    const aMax = 11.5 * g, aReq = Math.abs(r * e.v);
+    e.slide = 0;
+    if (aReq > aMax && e.v > 1) { e.slide = Math.min(1, (aReq - aMax) / aMax); r *= aMax / aReq; e.v = Math.max(0, e.v - e.slide * 6 * dt); }
+    e.h = wrapA(e.h - r * dt);
+    e.x += Math.sin(e.h) * ve * dt; e.z += Math.cos(e.h) * ve * dt;
+    // murs : la safety car rebondit et ralentit
+    const uW = mod(i * T.ds - (L - T.pitIn), L), pitZone = uW < T.pitLen && Math.sign(lat) === T.pitSide;
+    let wall = pitZone ? Math.max(lat >= 0 ? T.wallP[i] : T.wallN[i], T.pitOff + 5) : (lat >= 0 ? T.wallP[i] : T.wallN[i]);
+    const pwl = pitZone ? pitWallLat(T, uW) : 0; if (pwl && Math.abs(lat) < pwl + .5) wall = Math.min(wall, pwl);
+    if (Math.abs(lat) > wall - 1.1) {
+      const sg = Math.sign(lat), pen = Math.abs(lat) - (wall - 1.1);
+      e.x -= T.nx[i] * sg * pen; e.z -= T.nz[i] * sg * pen;
+      const th = Math.atan2(T.tx[i], T.tz[i]), da = wrapA(e.h - th);
+      const impact = Math.abs(Math.sin(da)) * e.v;
+      if (impact > 4) { e.v *= 1 - clamp(impact / 40, .1, .6); if (this.t - (e.hitT || -9) > 1.5) { e.hitT = this.t; this.ev.push({ k: 'schit', impact }); } }
+      e.h = wrapA(th + da * .3);
+    }
+    // pas à travers les voitures de course : on ne peut pas reculer dans le peloton
+    for (const c of this.cars) {
+      if (c.dnf || c.pit || c.fin) continue;
+      const ddx = c.x - e.x, ddz = c.z - e.z, d2 = ddx * ddx + ddz * ddz;
+      if (d2 < 9 && d2 > 1e-4) { const d = Math.sqrt(d2), push = (3 - d) * .5; e.x -= ddx / d * push; e.z -= ddz / d * push; const fwd = Math.sin(e.h) * ddx + Math.cos(e.h) * ddz; if (fwd > 0) e.v = Math.min(e.v, c.v * .9); }
+    }
+    e.y = T.py[i];
+    e.thr = thr; e.brk = brk; e.steer = st;
+    const G = [0, 14, 24, 34, 46, 60, 74, 999]; let gr = 1; while (gr < 7 && e.v > G[gr]) gr++; e.gear = gr;
+    e.rpm = 2500 + 4500 * clamp((e.v - G[gr - 1]) / ((G[gr] - G[gr - 1]) || 10), 0, 1) + thr * 600;
   }
   placeAI(c) {
     const p = trackPoint(this.T, c.dist + (c.sbv || 0), c.d, this.tmp);
@@ -1244,7 +1364,7 @@ class Race {
     // ordre sur la piste pour les interactions
     this.incidentsStep(dt);
     const rcs = this.rc;
-    if (rcs.sc) { this.stepSafety(rcs.sc, dt, false); if (rcs.sc.gone) { rcs.sc = null; rcs.flag = 'green'; this.ev.push({ k: 'restart' }); } }
+    if (rcs.sc) { if (rcs.sc.manual) this.scDrive(rcs.sc, dt, inp || { thr: 0, brk: 0, steer: 0 }); else this.stepSafety(rcs.sc, dt, false); if (rcs.sc.gone) { rcs.sc = null; rcs.flag = 'green'; rcs.lastT = this.t; this.ev.push({ k: 'restart' }); if (this.rcHuman) this.ev.push({ k: 'scgone' }); } }
     if (rcs.med) { this.stepSafety(rcs.med, dt, true); if (rcs.med.gone) rcs.med = null; }
     const run = this.cars.filter(c => !c.dnf && !c.fin && !c.pit).sort((a, b) => b.dist - a.dist);
     for (const c of this.cars) c.aheadRun = null;
@@ -1322,7 +1442,7 @@ class Race {
       else { c.gT = 0; if (c.gOff > 0) { c.gOutT = (c.gOutT || 0) + dt; if (c.gOutT > 1.2) c.gOff = Math.max(0, c.gOff - dt * 1.5); } }
       if (P.done && this.rc.red && c.redSlot != null && !P.garage && u < c.redSlot - 1) { P.box = c.redSlot; P.done = false; P.red = true; P.dur = Infinity; P.t = 0; }
       if (P.done && (P.garage || this.rc.red || this.t < (c.releaseAt || 0)) && u >= P.box - .5 && u < P.box + 5) { c.v = 0; c.thr = 0; c.d = pitLat(T, u) + T.pitSide * (c.gOff || 0); c.h = 0; this.placeAI(c); return; }
-      if (u >= T.pitLen - 2 || u > T.pitLen + 20) { c.pit = null; this.ev.push({ k: 'pitout', c }); if (c.autoPit) { c.autoPit = false; c.manual = true; c.ps = s; } }
+      if (u >= T.pitLen - 2 || u > T.pitLen + 20) { if (P.pen === 'dt') { c.penPit = null; c.pitReq = false; c.pitComp = null; this.ev.push({ k: 'penserved', c, kind: 'dt' }); } c.pit = null; this.ev.push({ k: 'pitout', c }); if (c.autoPit) { c.autoPit = false; c.manual = true; c.ps = s; } }
       else {
         if (u > 60 && u < T.pitLen - 50) vt = Math.min(vt, 22.2);
         else if (u <= 60) vt = Math.min(vt, Math.sqrt(22.2 * 22.2 + 2 * 25 * Math.max(0, 70 - u)));
@@ -1332,6 +1452,7 @@ class Race {
             c.dist += (P.box - u); // reste sur l'emplacement
             if (P.red) c.redIn = true;
             if (P.t >= P.dur && this.q) { this.toGarage(c); c.gOff = 0; this.ev.push({ k: 'qgarage', c }); }
+            else if (P.t >= P.dur && P.pen) { c.penPit = null; c.pitReq = false; c.pitComp = null; P.done = true; this.ev.push({ k: 'penserved', c, kind: P.pen }); }
             else if (P.t >= P.dur) {
               c.comp = c.pitComp || this.autoComp(c); c.used.add(c.comp); c.wear = 0; c.age = 0; c.stops++; c.punct = false;
               if (P.fix) { c.dmg = 0; c.dmgFW = 0; }
@@ -2726,6 +2847,20 @@ class World {
   focus(c, secs = 20) { this.tv.target = c; this.tv.force = secs; this.tv.cam = -1; }
   placeCam(st, spec, dt, aspect) {
     if (spec.type === 'podium' && this.pod) return this.podiumCam(st, dt, aspect);
+    if (spec.sc) {
+      const e = this.race.rc.sc, sm = this.safety.sc;
+      if (e && sm && e.x !== undefined) {
+        const cam = st.cam, g = sm.g, v = this.v1, lk = this.v2; g.updateMatrixWorld();
+        const local = (x, y, z, out) => out.set(x, y, z).applyMatrix4(g.matrixWorld);
+        let fov = 62; cam.near = .1;
+        if (spec.type === 'scin') { local(0, 1.95, -.6, v); local(0, 1.25, 16, lk); cam.position.copy(v); cam.lookAt(lk); fov = 70; cam.near = .05; }
+        else if (spec.type === 'heli') { local(0, 70, -50, v); if (!st.pos || st.pos.distanceTo(v) > 200) st.pos = v.clone(); else st.pos.lerp(v, 1 - Math.exp(-dt * 1.5)); cam.position.copy(st.pos); cam.lookAt(g.position); fov = 32; }
+        else { local(0, 3.2, -9.8, v); if (!st.pos || st.pos.distanceTo(v) > 40) st.pos = v.clone(); else st.pos.lerp(v, 1 - Math.exp(-dt * 9)); local(0, 1.3, 6, lk); cam.position.copy(st.pos); cam.lookAt(lk); fov = 62; }
+        cam.fov = fov; cam.aspect = aspect; cam.updateProjectionMatrix();
+        return e;
+      }
+      spec = { type: 'tv' };
+    }
     const cam = st.cam, c = spec.car || this.tv.target || this.race.order[0];
     const m = this.cars.get(c); if (!m) return null;
     const g = m.g, v = this.v1, lk = this.v2;
@@ -5797,6 +5932,7 @@ const RC_TEXT = {
   green: 'Drapeau vert — piste dégagée', yellow: s => `Drapeau jaune — secteur ${s}`, dyellow: s => `Double drapeau jaune — secteur ${s}`, sc: 'Safety car déployée', scin: 'La safety car rentre ce tour',
   vsc: 'Virtual safety car déployée', vscend: 'Fin du virtual safety car — drapeau vert', red: 'Drapeau rouge — course suspendue', med: 'Voiture médicale en piste', chequered: 'Drapeau à damier',
   blue: c => `Drapeau bleu — ${c}`, white: c => `Drapeau blanc — ${c}`, black: c => `Drapeau noir — ${c} disqualifié`, bw: c => `Avertissement (drapeau noir et blanc) — ${c}`, bo: c => `Drapeau noir et orange — ${c} doit rentrer aux stands`, clear: c => `Drapeau retiré — ${c}`,
+  pen5: c => `Pénalité de 5 secondes — ${c}`, pen10: c => `Pénalité de 10 secondes — ${c}`, dt: c => `Drive-through — ${c}`, sg: c => `Stop and go de 10 secondes — ${c}`,
 };
 function rcText(k, o = {}) { const t = RC_TEXT[k]; const name = o.code ? (DRV[o.code] ? DRV[o.code].name : o.code) : ''; return typeof t === 'function' ? t(k === 'yellow' || k === 'dyellow' ? o.sector : name) : t || ''; }
 function applyFlag(k, o = {}) {
@@ -6668,7 +6804,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '14 nov. · choix de la météo';
+const APP_VER = '17 déc. · direction de course';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -6737,6 +6873,7 @@ function renderSetup(kind) {
   const p = Game.prefs;
   const S = Game.setup = Game.setup || { role: 'manager', team: 'ferrari', drvIdx: 0, gp: 0, dist: '25', ai: 1, assist: 1 };
   S.kind = kind;
+  if (S.role === 'rc' && kind !== 'quick') S.role = 'manager';
   const el = $('#scr-setup');
   const draw = () => {
     const t = TEAM[S.team]; setTeamVars(t);
@@ -6745,14 +6882,16 @@ function renderSetup(kind) {
       <div class="section"><h3>Ton rôle</h3><div class="rolecards">
         <button class="rolecard ${S.role === 'manager' ? 'on' : ''}" data-role="manager"><b>${ic('head')} ${kind === 'multi' ? 'Je suis l\'ingénieur' : 'Manager / Ingénieur'}</b><span>Au mur des stands : plusieurs écrans (caméras au choix, pneus, carte, télémétrie, météo), stratégie et radio en voix ou par écrit avec tes deux pilotes.</span></button>
         <button class="rolecard ${S.role === 'pilot' ? 'on' : ''}" data-role="pilot"><b>${ic('helmet')} ${kind === 'multi' ? 'Je suis le pilote' : 'Pilote'}</b><span>Au volant : vue cockpit, T-cam, poursuite, TV ou hélico. Tu parles à ton ingénieur uniquement à la voix.</span></button>
+        ${kind === 'quick' ? `<button class="rolecard ${S.role === 'rc' ? 'on' : ''}" data-role="rc"><b>${ic('flag')} Direction de course</b><span>Tu es le commissaire : drapeaux, pénalités, départ, drapeau rouge… et tu conduis toi-même la safety car quand tu la sors.</span></button>` : ''}
         ${kind === 'multi' ? `<button class="rolecard ${S.role === 'duo' ? 'on' : ''}" data-role="duo"><b>${ic('helmet')}${ic('helmet')} Deux pilotes</b><span>Vous pilotez tous les deux, coéquipiers dans la même écurie. Chacun a son ingénieur à la radio (l'IA).</span></button>` : ''}
       </div></div>
-      <div class="section"><h3>Écurie</h3><div class="teamgrid">${TEAMS.map(tm => `<button class="teamcard ${tm.id === S.team ? 'on' : ''}" style="--c:${tm.color}" data-team="${tm.id}"><b>${esc(tm.name)}</b><small>${esc(tm.full)}<br>${tm.drivers.map(d => flagSVG(d.nat) + ' ' + esc(d.last) + ' #' + d.n).join(' · ')}<br>Moteur ${esc(tm.engine)}</small></button>`).join('')}</div></div>
+      <div class="section" ${S.role === 'rc' ? 'hidden' : ''}><h3>Écurie</h3><div class="teamgrid">${TEAMS.map(tm => `<button class="teamcard ${tm.id === S.team ? 'on' : ''}" style="--c:${tm.color}" data-team="${tm.id}"><b>${esc(tm.name)}</b><small>${esc(tm.full)}<br>${tm.drivers.map(d => flagSVG(d.nat) + ' ' + esc(d.last) + ' #' + d.n).join(' · ')}<br>Moteur ${esc(tm.engine)}</small></button>`).join('')}</div></div>
       ${S.role === 'pilot' || S.role === 'duo' || kind === 'multi' ? `<div class="section"><h3>${S.role === 'pilot' || S.role === 'duo' ? 'Ton pilote' + (S.role === 'duo' ? ' (ton ami prend l\'autre)' : '') : 'Le pilote (ton ami)'}</h3><div class="drvpick">${t.drivers.map((d, i) => `<button class="rolecard ${i === S.drvIdx ? 'on' : ''}" data-drv="${i}"><b>${flagSVG(d.nat)} ${esc(d.name)}</b><span>#${d.n} · ${esc(t.name)}</span></button>`).join('')}</div></div>` : ''}
       ${kind !== 'career' ? `<div class="section"><h3>Grand Prix</h3><div class="gpgrid">${TRACKS.map((d, i) => `<button class="gpbtn ${i === S.gp ? 'on' : ''}" data-gp="${i}"><b>${flagSVG(d.flag)} ${esc(d.gp)}</b><small>${esc(d.city)} · ${(d.len / 1000).toFixed(3).replace('.', ',')} km</small></button>`).join('')}</div></div>` : ''}
       <div class="section"><h3>Options</h3><div class="card opts">
-        ${kind !== 'career' ? `<div class="opt"><label>Voitures de l'ordinateur <small class="muted" id="o-aic-t">(${aicTxt(S)})</small></label><div class="stepper" id="o-aic"><button class="btn small" data-d="-1" aria-label="Moins">−</button><input type="range" min="0" max="20" step="1" value="${S.aic ?? 20}" aria-label="Nombre de voitures de l'ordinateur"><b class="num">${S.aic ?? 20}</b><button class="btn small" data-d="1" aria-label="Plus">+</button></div></div>` : ''}
+        ${kind !== 'career' ? `<div class="opt"><label>Voitures de l'ordinateur <small class="muted" id="o-aic-t">(${aicTxt(S)})</small></label><div class="stepper" id="o-aic"><button class="btn small" data-d="-1" aria-label="Moins">−</button><input type="range" min="${S.role === 'rc' ? 2 : 0}" max="${S.role === 'rc' ? 22 : 20}" step="1" value="${S.aic ?? 20}" aria-label="Nombre de voitures de l'ordinateur"><b class="num">${S.aic ?? 20}</b><button class="btn small" data-d="1" aria-label="Plus">+</button></div></div>` : ''}
         <div class="opt"><label>Durée des courses</label><div class="seg" id="o-dist">${DISTS.map(x => `<button data-v="${x.k}" class="${S.dist === x.k ? 'on' : ''}">${x.n}</button>`).join('')}</div></div>
+        ${S.role === 'rc' ? `<div class="opt"><label>Aides pour conduire la safety car</label><div class="seg" id="o-as">${ASSISTS.map((x, i) => `<button data-v="${i}" class="${S.assist === i ? 'on' : ''}" title="${x.d}">${x.n}</button>`).join('')}</div></div>` : ''}
         <div class="opt"><label>Météo</label><div class="seg" id="o-wx">${WX.map(x => `<button data-v="${x.k}" class="${(S.wx || 'rand') === x.k ? 'on' : ''}" title="${x.h}">${x.n}</button>`).join('')}</div></div>
         ${S.role === 'pilot' || S.role === 'duo' || kind === 'multi' ? `<div class="opt"><label>Niveau des adversaires</label><div class="seg" id="o-ai">${AI_LV.map((x, i) => `<button data-v="${i}" class="${S.ai === i ? 'on' : ''}">${x.n}</button>`).join('')}</div></div>
         <div class="opt"><label>Aides au pilotage</label><div class="seg" id="o-as">${ASSISTS.map((x, i) => `<button data-v="${i}" class="${S.assist === i ? 'on' : ''}" title="${x.d}">${x.n}</button>`).join('')}</div></div>` : ''}
@@ -6771,7 +6910,7 @@ function renderSetup(kind) {
     // nombre exact de voitures de l'ordinateur (0 à 20)
     const st = $('#o-aic');
     if (st) {
-      const rg = $('input', st), out = $('b', st), set = v => { S.aic = clamp(Math.round(v), 0, 20); rg.value = S.aic; out.textContent = S.aic; $('#o-aic-t').textContent = '(' + aicTxt(S) + ')'; };
+      const rg = $('input', st), out = $('b', st), set = v => { S.aic = clamp(Math.round(v), S.role === 'rc' ? 2 : 0, S.role === 'rc' ? 22 : 20); rg.value = S.aic; out.textContent = S.aic; $('#o-aic-t').textContent = '(' + aicTxt(S) + ')'; };
       rg.oninput = () => set(+rg.value);
       $$('button', st).forEach(b => b.onclick = () => set((S.aic ?? 20) + +b.dataset.d));
     }
@@ -6784,7 +6923,7 @@ function renderSetup(kind) {
         Game.save = { v: 1, role: S.role, team: S.team, drv: tm.drivers[S.drvIdx].code, round: 0, dist: S.dist, ai: S.ai, assist: S.assist, wx: S.wx || 'rand', pts: {}, tpts: {}, results: [], dev: {}, budget: 6, upg: { aero: 0, engine: 0, rel: 0, pit: 0 } };
         Store.save(Game.save); renderHub();
       } else {
-        Game.wk = { quick: true, gp: S.gp, role: S.role === 'duo' ? 'pilot' : S.role, team: S.team, drv: tm.drivers[S.drvIdx].code, dist: S.dist, ai: S.ai, assist: S.assist, aic: S.aic ?? 20, wx: S.wx || 'rand' };
+        Game.wk = { quick: true, gp: S.gp, role: S.role === 'duo' ? 'pilot' : S.role, team: S.role === 'rc' ? 'rc' : S.team, drv: S.role === 'rc' ? null : tm.drivers[S.drvIdx].code, dist: S.dist, ai: S.ai, assist: S.assist, aic: S.role === 'rc' ? clamp(S.aic ?? 20, 2, 22) : S.aic ?? 20, wx: S.wx || 'rand' };
         renderWeekend();
       }
     };
@@ -6863,7 +7002,7 @@ function fieldOf(wk) {
   return ALL_DRIVERS.filter(d => set.has(d.code));
 }
 // texte d'aide : total sur la grille
-function aicTxt(S) { const own = S.role === 'manager' || S.role === 'duo' ? 2 : 1, n = Math.min(22, own + (S.aic ?? 20)); return `${n} voiture${n > 1 ? 's' : ''} sur la grille`; }
+function aicTxt(S) { const own = S.role === 'rc' ? 0 : S.role === 'manager' || S.role === 'duo' ? 2 : 1, n = Math.min(22, own + (S.aic ?? 20)); return `${n} voiture${n > 1 ? 's' : ''} sur la grille`; }
 function simQuali(T, wk, playerTime) {
   const w = wk.weather.segs.some(s => s.from < 0) ? wk.weather.segs[0].r : 0;
   const ideal = idealFor(w) || 'S';
@@ -6880,7 +7019,7 @@ function renderWeekend() {
   wk.laps = wk.laps || DISTS.find(x => x.k === wk.dist).f(def.laps);
   wk.wx = wk.wx || 'rand';
   wk.weather = wk.weather || makeWeather(T, wk.laps, wk.wx);
-  const mine = wk.role === 'manager' ? team.drivers : wk.duo ? [DRV[wk.drv], DRV[wk.drv2]] : [DRV[wk.drv]];
+  const mine = wk.role === 'manager' ? team.drivers : wk.role === 'rc' ? [] : wk.duo ? [DRV[wk.drv], DRV[wk.drv2]] : [DRV[wk.drv]];
   wk.comp = wk.comp || {};
   const wetStart = wk.weather.segs.some(s => s.from < 0);
   mine.forEach(d => { if (!wk.comp[d.code] || (wetStart !== isWetTyre(wk.comp[d.code]))) wk.comp[d.code] = wetStart ? (wk.weather.segs[0].r > .72 ? 'W' : 'I') : 'M'; });
@@ -6903,9 +7042,9 @@ function renderWeekend() {
         <h3 class="kicker">Qualifications</h3>
         ${wk.grid ? `<div style="max-height:300px;overflow:auto"><table class="std">${wk.grid.map((g, i) => `<tr class="${mine.includes(g.d) ? 'me' : ''}"><td>${i + 1}</td><td><span class="tbar" style="--c:${g.d.team.color}"></span> ${esc(g.d.name)}</td><td class="r num">${g.q ? '<small class="muted">' + g.q + '</small> ' : ''}${isFinite(g.t) ? (g.q ? fmtLap(g.t) : i ? fmtGap(g.t - wk.grid[0].t) : fmtLap(g.t)) : 'Pas de temps'}</td></tr>`).join('')}</table></div>`
           : `<p class="muted" style="margin:0">Établis la grille de départ : Q1, Q2 puis Q3, tout le plateau en piste en même temps. Les plus lents sont éliminés à chaque partie.</p>
-            ${wk.multi ? '' : `<div class="opt"><label>Durée</label><div class="seg" id="k-qf">${QFMT.map(x => `<button data-v="${x.k}" class="${(wk.qfmt || 'court') === x.k ? 'on' : ''}" title="${x.h}">${x.n}</button>`).join('')}</div></div><p class="muted" style="margin:0;font-size:13px">${QFMT.find(x => x.k === (wk.qfmt || 'court')).h}</p>`}
-            <div style="display:flex;gap:8px;flex-wrap:wrap">${wk.multi ? '' : `<button class="btn primary" id="k-qdrive">${ic('timer')} Disputer les qualifications</button>`}<button class="btn team" id="k-qsim">Simuler les qualifications</button></div>`}
-        <h3 class="kicker">Pneus de départ</h3>
+            ${wk.multi || wk.role === 'rc' ? '' : `<div class="opt"><label>Durée</label><div class="seg" id="k-qf">${QFMT.map(x => `<button data-v="${x.k}" class="${(wk.qfmt || 'court') === x.k ? 'on' : ''}" title="${x.h}">${x.n}</button>`).join('')}</div></div><p class="muted" style="margin:0;font-size:13px">${QFMT.find(x => x.k === (wk.qfmt || 'court')).h}</p>`}
+            <div style="display:flex;gap:8px;flex-wrap:wrap">${wk.multi || wk.role === 'rc' ? '' : `<button class="btn primary" id="k-qdrive">${ic('timer')} Disputer les qualifications</button>`}<button class="btn team" id="k-qsim">Simuler les qualifications</button></div>`}
+        ${wk.role === 'rc' ? '<p class="muted" style="margin:0">Tu diriges la course : les écuries choisissent elles-mêmes leurs pneus.</p>' : '<h3 class="kicker">Pneus de départ</h3>'}
         ${mine.map(d => `<div class="opt"><label>${esc(d.name)}</label><div class="seg" data-comp="${d.code}">${(wetStart ? ['I', 'W'] : DRY).map(k => `<button data-v="${k}" class="${wk.comp[d.code] === k ? 'on' : ''}">${tyreHTML(k)} ${COMP[k].n}</button>`).join('')}</div></div>`).join('')}
         <p class="muted" style="margin:0;font-size:13px">Tendres : rapides mais s'usent vite · Mediums : équilibrés · Durs : lents mais endurants.${wk.laps >= 8 ? ' Sur piste sèche, il faut utiliser deux gommes différentes (sinon +30 s).' : ''}</p>
         <button class="btn primary big" id="k-race" ${wk.grid ? '' : 'disabled'}>Départ de la course ${ic('right')}</button>
@@ -6955,7 +7094,7 @@ function startSessionNow(session) {
   if (wk.duo && session === 'race') { const c2 = Game.race.cars.find(c => c.code === wk.drv2); if (c2) { c2.net = true; c2.manual = true; } }
   Brain.init(Game.race, wk.role);
   Game.speed = 1; Game.paused = false; Game.ending = false; Game.secAcc = 0; Game.pilotView = Game.pilotView || 0;
-  if (wk.role === 'manager') buildWall(); else buildCockpit();
+  if (wk.role === 'manager') buildWall(); else if (wk.role === 'rc') buildRC(); else buildCockpit();
   if (Game.host && session === 'race') Host.begin();
   Game.last = performance.now();
   cancelAnimationFrame(Game.raf); Game.raf = requestAnimationFrame(frame);
@@ -7079,6 +7218,7 @@ function camSpec(kind) {
   return { type, car: code ? Game.race.cars.find(c => c.code === code) : null };
 }
 function rebuildViews() {
+  if (Game.role === 'rc') { Game.views = rcViews(); return; }
   Game.views = [];
   if (Game.role === 'manager') {
     $$('#mons .mon').forEach(m => { const k = m.dataset.kind; if (/^(tv|heli|onboard|tcam|chase|rear)/.test(k)) Game.views.push({ el: $('.mon-body', m), key: 'm' + m.dataset.i + k, spec: camSpec(k), mon: m }); });
@@ -7418,7 +7558,7 @@ function useOvertake() {
   if (me.ers === 'ovt') { r.setERS(me, 'normal'); return; }
   if (!r.setERS(me, 'ovt')) toast(me.bat < 8 ? 'Batterie trop faible pour l\'overtake' : 'Overtake : il faut être à moins d\'une seconde de la voiture devant', 1800);
 }
-function cycleView() { Game.pilotView = (Game.pilotView + 1) % 6; rebuildViews(); toast('Vue : ' + ['Caméra embarquée', 'Vue casque', 'T-cam', 'Poursuite', 'TV', 'Hélicoptère'][Game.pilotView], 1200); }
+function cycleView() { if (Game.role === 'rc') return rcView(); Game.pilotView = (Game.pilotView + 1) % 6; rebuildViews(); toast('Vue : ' + ['Caméra embarquée', 'Vue casque', 'T-cam', 'Poursuite', 'TV', 'Hélicoptère'][Game.pilotView], 1200); }
 function requestBox(k) {
   const r = Game.race, me = r.cars.find(c => c.isPlayer); if (!me) return;
   if (r.q) { if (r.qualiBox(me)) Brain.eng(me, 'Compris, on rentre au garage. Tour de retour, garde les pneus.'); return; }
@@ -7648,6 +7788,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape') { $('#modal').classList.contains('on') ? $('#p-res')?.click() : pauseMenu(); }
   if (e.repeat) return;
   if (e.code === 'KeyV') { const b = Game.role === 'pilot' ? $('#ck-ptt') : $('#w-ptt'); if (b && !Mic.gate) b.dispatchEvent(new PointerEvent('pointerdown')); }
+  if (Game.role === 'rc') { if (e.code === 'KeyC') rcView(); if (e.code === 'KeyP') rcToggleAuto(); if (e.code === 'Enter') rcStart(); }
   if (Game.role === 'pilot') { if (e.code === 'KeyC') cycleView(); if (e.code === 'KeyB') requestBox(); if (e.code === 'KeyP') toggleAuto(); if (e.code === 'KeyE') cycleERS(); if (e.code === 'KeyO') useOvertake(); if (e.code === 'KeyF' && Game.race.session === 'race') flagMenu(); if (/^Digit[1-5]$/.test(e.code)) requestBox(CK[+e.code.slice(5) - 1]); }
   else if (/^Digit[1-4]$/.test(e.code) && !Game.multi) { const v = [1, 2, 4, 8][+e.code.slice(5) - 1]; $(`#w-speed button[data-v="${v}"]`)?.click(); }
 });
@@ -7665,14 +7806,14 @@ function frame(now) {
   Game.raf = requestAnimationFrame(frame);
   const r = Game.race, w = Game.world; if (!r || !w) return;
   const rdt = Math.min(.1, Math.max(0, (now - Game.last) / 1000)); Game.last = now;
-  const pilot = Game.role === 'pilot', me = pilot ? r.cars.find(c => c.isPlayer) : null;
+  const pilot = Game.role === 'pilot', me = pilot ? r.cars.find(c => c.isPlayer) : null, rcm = Game.role === 'rc', scDrv = rcm && !!(r.rc.sc && r.rc.sc.manual);
   if (Game.remote) { Mirror.step(r); if (Game.duoGuest && !Game.paused) { guestStep(r, rdt); if (r.phase === 'race') { Game.secAcc += rdt; while (Game.secAcc >= 1) { Game.secAcc -= 1; Brain.tick(); } } } }
   else if (!Game.paused) {
-    const inp = pilot ? Input.read(rdt) : null;
-    const simDt = rdt * (pilot ? 1 : Game.speed);
+    const inp = pilot || scDrv ? Input.read(rdt) : null;
+    const simDt = rdt * (pilot || scDrv ? 1 : Game.speed);
     const steps = Math.min(48, Math.max(1, Math.ceil(simDt / (1 / 60)))), h = simDt / steps;
     for (let i = 0; i < steps; i++) r.update(h, inp);
-    for (const ev of r.ev) Brain.handle(ev);
+    for (const ev of r.ev) { Brain.handle(ev); if (rcm) RCDesk.handle(ev); }
     if (Game.host && Game.duo) Host.fwd(r.ev);
     r.ev.length = 0;
     if (r.phase === 'race') { Game.secAcc += simDt; while (Game.secAcc >= 1) { Game.secAcc -= 1; Brain.tick(); } }
@@ -7697,10 +7838,10 @@ function frame(now) {
     if (k === 0) RainFX.audio(Game.cine ? 0 : r.rain * (vis ? 1 : .55));
   });
   if (!Game.cine) engineAudio(r, w, rdt);
-  if (pilot) updateDash();
+  if (pilot) updateDash(); else if (rcm) updateRCDash();
   if (now - Game.uiT > 130) {
     Game.uiT = now;
-    if (pilot) updateCockpit(); else { renderTower($('#tower'), true); updateWallTop(); updateMonitors(false); }
+    if (pilot) updateCockpit(); else if (rcm) updateRC(); else { renderTower($('#tower'), true); updateWallTop(); updateMonitors(false); }
   }
 }
 
@@ -7724,6 +7865,209 @@ function engineAudio(r, w, dt) {
     if (oc && bd < 160) { const prev = w._aud2 && w._aud2.c === oc ? w._aud2.d : bd, vr = dt > 0 ? (bd - prev) / dt : 0; w._aud2 = { c: oc, d: bd };
       other = { rpm: oc.rpm || 8000, thr: oc.thr || 0, gear: oc.gear, vol: clamp(22 / (bd + 6), 0, .8) * (inside ? .55 : 1) * (Game.role === 'pilot' ? 1 : .6), pitch: clamp(340 / (340 + vr), .7, 1.35) }; } }
   Sfx.engine(best.rpm || 4000, best.thr || 0, (Game.role === 'pilot' ? 1 : .6) * vol, pitch, squeal, r.rain, { gear: best.gear, v: inside ? best.v : 0, other });
+}
+
+/* ---------------- DIRECTION DE COURSE (rôle « commissaire ») ----------------
+   Le joueur dirige la course : drapeaux (piste, secteur, pilote), pénalités, voiture médicale,
+   départ, drapeau rouge… et il conduit lui-même la safety car quand il la déploie. */
+const RC_VIEWS = { sc: [['scchase', 'Safety car — poursuite'], ['scin', 'Safety car — caméra toit'], ['scheli', 'Safety car — hélico'], ['tv', 'TV']], race: [['tv', 'TV'], ['heli', 'Hélicoptère'], ['chase', 'Poursuite'], ['onboard', 'Caméra embarquée']] };
+const RCDesk = {
+  feed: [], seq: 0, view: 0, follow: null, sel: null, min: false,
+  reset() { this.feed = []; this.seq = 0; this.view = 0; this.follow = null; this.sel = null; this.min = false; this._feedKey = ''; },
+  add(text, acts = [], col = '#ffd400') {
+    const r = Game.race;
+    this.feed.unshift({ id: ++this.seq, t: r ? r.t : 0, lap: r ? Math.max(1, Math.min(r.laps, (r.order[0] || {}).lapsDone + 1 || 1)) : 1, text, acts, col });
+    if (this.feed.length > 30) this.feed.length = 30;
+  },
+  driving() { const r = Game.race; return !!(r && r.rc && r.rc.sc && r.rc.sc.manual); },
+  // événements de la course → fil des incidents avec des actions proposées
+  handle(ev) {
+    const r = Game.race, c = ev.c, nm = c && c.drv ? c.drv.name : '';
+    const A = (k, label, o = {}) => ({ k, label, o });
+    switch (ev.k) {
+      case 'incident': {
+        const sec = r.sectorOf(c.ti || 0);
+        if (ev.type === 'crash') { this.add(`Accident au virage ${ev.turn} (secteur ${sec}) : ${nm} est dans le mur.`, [A('dyellow', 'Double jaune S' + sec, { sector: sec }), A('vsc', 'VSC'), A('sc', 'Safety car'), A('red', 'Drapeau rouge')], '#e10600'); toast(`Accident : ${nm} au virage ${ev.turn} !`, 3000); }
+        else if (ev.type === 'failure') this.add(`${nm} est arrêté au bord de la piste (secteur ${sec}), casse mécanique.`, [A('yellow', 'Jaune S' + sec, { sector: sec }), A('vsc', 'VSC'), A('sc', 'Safety car')], '#ff8a00');
+        else this.add(`Crevaison pour ${nm} : il rentre aux stands au ralenti. Des débris sont peut-être en piste.`, [A('yellow', 'Jaune S' + sec, { sector: sec }), A('green', 'Rien à signaler')], '#ffd400');
+        break;
+      }
+      case 'recov':
+        if (ev.s === 'crane') this.add(`La grue arrive pour dégager la voiture de ${nm}.`, [], '#7aa7ff');
+        else if (ev.s === 'done') {
+          const rc = r.rc, acts = rc.sc ? [A('scin', 'Safety car rentre ce tour')] : rc.vsc ? [A('vscend', 'Fin du VSC')] : rc.red ? [A('green', 'Reprise de la course')] : (rc.flag === 'yellow' || rc.flag === 'dyellow') ? [A('green', 'Drapeau vert')] : [];
+          this.add(`Voiture de ${nm} dégagée : la piste est libre.`, acts, '#10b040');
+        }
+        break;
+      case 'rcinv':
+        if (ev.type === 'contact') this.add(`Enquête : contact entre ${nm} et ${ev.o.drv.name} au virage ${ev.turn}. ${c.drv.last} semble responsable.`, [A('pen5', '+5 s ' + c.code, { code: c.code }), A('pen10', '+10 s ' + c.code, { code: c.code }), A('none', 'Pas d\'action')], '#b58cff');
+        else if (ev.type === 'limits') this.add(`${nm} a dépassé les limites de la piste trois fois (virage ${ev.turn}).`, [A('bw', 'Noir et blanc ' + c.code, { code: c.code }), A('pen5', '+5 s ' + c.code, { code: c.code }), A('none', 'Pas d\'action')], '#b58cff');
+        else if (ev.type === 'unsafe') this.add(`Sortie des stands dangereuse de ${nm} devant ${ev.o.drv.name}.`, [A('pen5', '+5 s ' + c.code, { code: c.code }), A('pen10', '+10 s ' + c.code, { code: c.code }), A('none', 'Pas d\'action')], '#b58cff');
+        else if (ev.type === 'smoke') this.add(`La voiture de ${nm} fume, elle perd de l'huile !`, [A('bo', 'Noir et orange ' + c.code, { code: c.code }), A('none', 'Pas d\'action')], '#ff8a00');
+        break;
+      case 'penserved': this.add(`${nm} a purgé sa pénalité (${ev.kind === 'sg' ? 'stop and go' : 'drive-through'}).`, [], '#7aa7ff'); break;
+      case 'scgone': this.add('La safety car est rentrée aux stands : drapeau vert, la course reprend !', [], '#10b040'); toast('Drapeau vert : la course reprend !', 2500); this.view = 0; rebuildViews(); break;
+      case 'scout': if (ev.manual) { toast('À toi de conduire la safety car ! Place-toi devant le leader.', 3500); this.view = 0; rebuildViews(); } break;
+      case 'gridwait': this.add('Toutes les voitures sont sur la grille : à toi de lancer la procédure de départ.', [{ k: 'start', label: 'Donner le départ' }], '#10b040'); break;
+      case 'dnf': if (c && !c.crashed && !c.dsq) this.add(`Abandon de ${nm}.`, [], '#888'); break;
+      case 'fastest': if (r.session === 'race' && r.t > 30) this.add(`Meilleur tour en course : ${nm} (${fmtLap(ev.t)}).`, [], '#b58cff'); break;
+    }
+  },
+  act(a) {
+    const r = Game.race; if (!r) return;
+    if (a.k === 'none') return;
+    if (a.k === 'start') return rcStart();
+    applyFlag(a.k, a.o || {});
+  },
+};
+// actions des boutons de drapeaux
+function rcStart() { const r = Game.race; if (!r) return; if (r.phase === 'grid' && r.holdGrid) { r.holdGrid = false; r.lightT = 0; toast('Procédure de départ : les feux s\'allument…', 2000); } }
+function rcView() {
+  const list = RCDesk.driving() || (Game.race.rc.sc && !Game.race.rc.sc.manual) ? RC_VIEWS.sc : RC_VIEWS.race;
+  RCDesk.view = (RCDesk.view + 1) % list.length; rebuildViews(); toast('Vue : ' + list[RCDesk.view][1], 1100);
+}
+function rcViews() {
+  const r = Game.race, sc = r.rc.sc, list = sc ? RC_VIEWS.sc : RC_VIEWS.race;
+  const [t] = list[RCDesk.view % list.length];
+  const car = RCDesk.follow && !RCDesk.follow.dnf ? RCDesk.follow : null;
+  return [{ el: $('#ck-view'), key: 'rc' + t, spec: { type: t === 'scheli' ? 'heli' : t, sc: /^sc/.test(t), car: /^sc/.test(t) ? null : (t === 'tv' ? null : car || Game.world.tv.target || r.order[0]) } }];
+}
+function buildRC() {
+  const r = Game.race, el = $('#scr-cockpit');
+  RCDesk.reset();
+  const B = (k, label, o = '') => `<button class="btn flagbtn" data-k="${k}" ${o}><i class="flg ${(FLAG_DEF[{ vscend: 'green', scin: 'sc', pen5: 'white', pen10: 'white', dt: 'white', sg: 'white' }[k] || k] || FLAG_DEF.green)[0]}"></i>${label}</button>`;
+  el.innerHTML = `<div class="view" id="ck-view"><div class="ovl"><div class="vign"></div><div class="rainfx"></div><div class="flagwrap" id="ck-flag"></div></div></div>
+    <div class="hud-tower"><div class="tower-head"><span>TOUR</span><span class="num" id="ck-lap"></span></div><div class="tower-body" id="ck-tower"></div></div>
+    <div class="rctop">
+      <span class="rcstat" id="rc-stat"></span>
+      <div class="seg rcspd" id="rc-spd">${[1, 2, 4].map(x => `<button data-v="${x}" class="${x === 1 ? 'on' : ''}">×${x}</button>`).join('')}</div>
+      <button class="btn small" id="rc-view">${ic('cam')} Vue</button>
+      <button class="btn small" id="rc-menu">${ic('pause')}</button>
+    </div>
+    <div class="rcpanel" id="rc-panel">
+      <div class="rchead"><b>${ic('flag')} DIRECTION DE COURSE</b><button class="btn small" id="rc-min">Réduire</button></div>
+      <div class="rcbody">
+        <div class="kicker">Toute la piste</div>
+        <div class="flaggrid">${B('green', 'Vert')}${B('sc', 'Safety car')}${B('scin', 'SC rentre')}${B('vsc', 'VSC')}${B('vscend', 'Fin du VSC')}${B('red', 'Rouge')}${B('med', 'Voiture médicale')}${B('chequered', 'Damier (fin)', 'data-confirm="1"')}</div>
+        <div class="kicker">Par secteur</div>
+        <div class="flaggrid three">${[1, 2, 3].map(s => B('yellow', 'Jaune S' + s, `data-s="${s}"`)).join('')}${[1, 2, 3].map(s => B('dyellow', '2× jaune S' + s, `data-s="${s}"`)).join('')}</div>
+        <div class="kicker">Pilote</div>
+        <select id="rc-drv" class="btn" style="width:100%;margin-bottom:6px;text-align:left"></select>
+        <div class="flaggrid">${B('blue', 'Bleu', 'data-d="1"')}${B('white', 'Blanc', 'data-d="1"')}${B('bw', 'Noir et blanc', 'data-d="1"')}${B('bo', 'Noir et orange', 'data-d="1"')}${B('pen5', '+5 s', 'data-d="1"')}${B('pen10', '+10 s', 'data-d="1"')}${B('dt', 'Drive-through', 'data-d="1"')}${B('sg', 'Stop and go 10 s', 'data-d="1"')}${B('black', 'Noir (disqualifié)', 'data-d="1" data-confirm="1"')}<button class="btn flagbtn" data-k="clear" data-d="1">Retirer le drapeau</button></div>
+        <button class="btn small" id="rc-cam" style="width:100%;margin-top:6px">${ic('cam')} Suivre ce pilote</button>
+        <div class="kicker">Incidents et décisions</div>
+        <div class="rcfeed" id="rc-feed"></div>
+      </div>
+    </div>
+    <button class="btn primary big rcgo" id="rc-go" hidden>${ic('flag')} DONNER LE DÉPART</button>
+    ${r.phase === 'formation' ? `<button class="btn small skipf" id="ck-skipf">${ic('ff')} Passer le tour de formation</button>` : ''}
+    <div class="rcdash" id="rc-dash" hidden>
+      <div class="spd num" id="rc-spdv">0<small>KM/H</small></div>
+      <div class="rcinfo"><b id="rc-scmsg">SAFETY CAR</b><span class="muted" id="rc-scgap"></span></div>
+      <button class="btn small" id="rc-auto" title="La safety car roule toute seule (touche P)">${ic('wheel')} Auto</button>
+    </div>
+    <div class="touch" id="rc-touch"><div class="tbtn" data-t="l" aria-label="Gauche">${ic('left')}</div><div class="tbtn" data-t="r" aria-label="Droite">${ic('right')}</div><div class="tbtn" data-t="b" aria-label="Frein">FREIN</div><div class="tbtn" data-t="t" aria-label="Accélérateur">GAZ</div></div>`;
+  Comm.mount($('#ck-view'));
+  $('#ck-view').insertAdjacentHTML('beforeend', `<div class="lights" id="ck-lights" style="display:flex">${'<i></i>'.repeat(5)}</div><div class="bigmsg small" id="ck-big"></div>`);
+  $('#rc-menu').onclick = pauseMenu;
+  $('#rc-view').onclick = rcView;
+  $('#rc-go').onclick = rcStart;
+  if ($('#ck-skipf')) $('#ck-skipf').onclick = () => { if (Game.race.phase === 'formation') Game.race.endFormation(); };
+  $('#rc-min').onclick = () => { RCDesk.min = !RCDesk.min; $('#rc-panel').classList.toggle('min', RCDesk.min); $('#rc-min').textContent = RCDesk.min ? 'Ouvrir' : 'Réduire'; };
+  $$('#rc-spd button').forEach(b => b.onclick = () => { Game.speed = +b.dataset.v; $$('#rc-spd button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#rc-auto').onclick = rcToggleAuto;
+  $('#rc-drv').onchange = () => { RCDesk.sel = $('#rc-drv').value; };
+  $('#rc-cam').onclick = () => { const c = Game.race.cars.find(x => x.code === $('#rc-drv').value); if (!c) return; RCDesk.follow = c; Game.world.focus(c, 30); if (!RCDesk.driving()) { RCDesk.view = RC_VIEWS.race.findIndex(v => v[0] === 'chase'); rebuildViews(); } toast('Caméra sur ' + c.drv.name, 1200); };
+  $$('#rc-panel .flagbtn').forEach(b => b.onclick = () => {
+    const o = {}; if (b.dataset.s) o.sector = +b.dataset.s; if (b.dataset.d) { o.code = $('#rc-drv').value; if (!o.code) return; }
+    if (b.dataset.confirm && !b.dataset.ok) { b.dataset.ok = 1; b._t = b.innerHTML; b.innerHTML = 'Confirmer ?'; setTimeout(() => { if (b.dataset.ok) { delete b.dataset.ok; b.innerHTML = b._t; } }, 3000); return; }
+    if (b.dataset.ok) { delete b.dataset.ok; b.innerHTML = b._t; }
+    applyFlag(b.dataset.k, o);
+  });
+  $('#rc-feed').onclick = e => { const b = e.target.closest('[data-a]'); if (!b) return; const it = RCDesk.feed.find(x => x.id === +b.dataset.i); if (!it) return; const a = it.acts[+b.dataset.a]; it.acts = []; it.done = a.label; RCDesk._feedKey = ''; RCDesk.act(a); };
+  $$('.tbtn', el).forEach(b => {
+    const k = b.dataset.t;
+    const on = e => { e.preventDefault(); Input.touch[k] = 1; b.classList.add('on'); }, off = e => { e.preventDefault(); Input.touch[k] = 0; b.classList.remove('on'); };
+    b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off);
+  });
+  Game.speed = 1;
+  r.holdGrid = true; // c'est le directeur de course qui donne le départ
+  RCDesk.add(r.phase === 'formation' ? 'Tour de formation en cours. Quand toutes les voitures seront sur la grille, donne le départ.' : 'Les voitures sont sur la grille : donne le départ quand tu es prêt.', r.phase === 'formation' ? [] : [{ k: 'start', label: 'Donner le départ' }], '#10b040');
+  show('scr-cockpit');
+  rebuildViews();
+  if (Game.prefs.sound) Sfx.engineOn();
+}
+function rcToggleAuto() {
+  const r = Game.race, e = r && r.rc.sc; if (!e) return;
+  e.manual = !e.manual; Game.prefs.rcAuto = !e.manual; Store.savePrefs(Game.prefs);
+  if (e.manual) { e.ps = mod(e.dist, r.T.L); const p = trackPoint(r.T, e.dist, e.d || 0, {}); e.x = p.x; e.z = p.z; e.h = p.h; e.ti = p.i; toast('À toi de conduire la safety car !', 1500); }
+  else toast('La safety car roule toute seule.', 1500);
+  RCDesk.view = 0; rebuildViews();
+}
+function rcFlagNow(r) {
+  const rc = r.rc;
+  if (r.flag) return 'chequered';
+  if (rc.red) return 'red';
+  if (rc.flag === 'sc' && rc.sc) return rc.sc.leaving ? 'scin' : 'sc';
+  if (rc.vsc) return 'vsc';
+  if (rc.flag === 'yellow' || rc.flag === 'dyellow') return rc.flag;
+  if (rc.med) return 'med';
+  return 'green';
+}
+function updateRC() {
+  const r = Game.race, rc = r.rc, lead = r.order[0];
+  renderTower($('#ck-tower'), false);
+  $('#ck-lap').textContent = `${Math.min(r.laps, Math.max(1, lead.lapsDone + 1))}/${r.laps}`;
+  const fk = rcFlagNow(r), [, title] = FLAG_DEF[fk];
+  const st = r.phase === 'formation' ? 'TOUR DE FORMATION' : r.phase === 'grid' ? (r.holdGrid ? 'GRILLE — EN ATTENTE DU DÉPART' : 'PROCÉDURE DE DÉPART') : title + (rc.sector && (fk === 'yellow' || fk === 'dyellow') ? ' S' + rc.sector : '');
+  const sh = `<i class="flg ${FLAG_DEF[fk][0]}"></i> ${st}`; if ($('#rc-stat')._h !== sh) { $('#rc-stat')._h = sh; $('#rc-stat').innerHTML = sh; }
+  // boutons allumés selon l'état
+  $$('#rc-panel .flagbtn').forEach(b => { const k = b.dataset.k, s = +b.dataset.s || 0; const on = (k === 'sc' && rc.sc && !rc.sc.leaving) || (k === 'scin' && rc.sc && rc.sc.leaving) || (k === 'vsc' && rc.vsc) || (k === 'red' && rc.red) || (k === 'med' && rc.med) || ((k === 'yellow' || k === 'dyellow') && rc.flag === k && rc.sector === s); b.classList.toggle('on', !!on); });
+  // liste des pilotes
+  const sel = $('#rc-drv'), opts = r.order.filter(c => !c.dsq).map(c => `<option value="${c.code}">${c.pos}. ${esc(c.drv.name)}${c.dnf ? ' (abandon)' : ''}${c.pen ? ' · +' + c.pen + ' s' : ''}${c.penPit ? ' · ' + (c.penPit === 'sg' ? 'stop and go' : 'drive-through') + ' à faire' : ''}</option>`).join('');
+  if (sel._o !== opts && document.activeElement !== sel) { const v = RCDesk.sel || sel.value; sel._o = opts; sel.innerHTML = opts; if (v) sel.value = v; if (!sel.value && sel.options[0]) sel.value = sel.options[0].value; RCDesk.sel = sel.value; }
+  // départ
+  const go = $('#rc-go'), wait = r.phase === 'grid' && r.holdGrid; if (go.hidden === wait) go.hidden = !wait;
+  if (wait && !RCDesk._gw) { RCDesk._gw = 1; RCDesk.handle({ k: 'gridwait' }); } if (!wait) RCDesk._gw = 0;
+  if ($('#ck-skipf') && r.phase !== 'formation') $('#ck-skipf').remove();
+  const lights = $('#ck-lights');
+  if (lights) { if (r.phase === 'grid' && !r.holdGrid) { lights.style.display = 'flex'; $$('i', lights).forEach((l, k) => l.classList.toggle('on', k < r.lights)); } else if (r.phase === 'race' && r.t - (r.goT || 0) > 1.2) lights.style.display = 'none'; else $$('i', lights).forEach(l => l.classList.remove('on')); }
+  const big = $('#ck-big');
+  big.textContent = r.phase === 'race' && r.t - (r.goT || 0) < 1.5 && r.t > .05 ? 'GO !' : '';
+  setFlagUI($('#ck-flag'), null);
+  // fil des incidents (redessiné seulement s'il change)
+  const key = RCDesk.feed.map(x => x.id + ':' + x.acts.length).join(',');
+  if (key !== RCDesk._feedKey) {
+    RCDesk._feedKey = key;
+    $('#rc-feed').innerHTML = RCDesk.feed.length ? RCDesk.feed.map(x => `<div class="it" style="--c:${x.col}"><small class="muted">Tour ${x.lap}</small> ${esc(x.text)}${x.acts.length ? `<div class="acts">${x.acts.map((a, k) => `<button class="btn small" data-i="${x.id}" data-a="${k}">${esc(a.label)}</button>`).join('')}</div>` : x.done ? `<div class="muted" style="font-size:12px">→ ${esc(x.done)}</div>` : ''}</div>`).join('') : '<p class="muted" style="margin:0">Rien à signaler pour l\'instant.</p>';
+  }
+  // safety car : tableau de bord et commandes
+  const e = rc.sc, drive = !!(e && e.manual);
+  $('#rc-dash').hidden = !e;
+  $('#rc-touch').style.visibility = drive ? 'visible' : 'hidden';
+  $('#rc-panel').classList.toggle('drive', drive);
+  $('#rc-spd').style.display = drive ? 'none' : '';
+  if (drive && Game.speed !== 1) { Game.speed = 1; $$('#rc-spd button').forEach(x => x.classList.toggle('on', x.dataset.v === '1')); }
+  if (e) {
+    $('#rc-auto').classList.toggle('primary', !e.manual);
+    const L = r.T.L, run = r.order.find(c => !c.dnf && !c.fin && !c.pit), gap = run ? e.dist - run.dist : 0;
+    const u = mod(mod(e.dist, L) - (L - r.T.pitIn), L), toPit = L - u;
+    let msg = e.leaving ? 'SC IN — RENTRE AUX STANDS' : 'SAFETY CAR EN PISTE', sub;
+    if (e.leaving) sub = toPit < 600 && toPit > 0 ? `Entrée des stands dans ${Math.round(toPit)} m, ${rcPitSide(r, e)}` : 'Éteins les feux et rejoins l\'entrée des stands à la fin du tour';
+    else sub = run ? (gap < 0 ? `Le leader (${run.code}) est devant toi : ralentis pour qu'il te rattrape` : gap > 400 ? `Tu es loin devant le leader (${Math.round(gap)} m) : ralentis` : `Leader ${run.code} à ${Math.round(gap)} m derrière toi`) : '';
+    if (!e.manual) sub = 'Pilote automatique — appuie sur « Auto » pour reprendre le volant';
+    $('#rc-scmsg').textContent = msg; $('#rc-scgap').textContent = sub;
+  }
+}
+// côté de l'entrée des stands par rapport à la safety car (gauche / droite à l'écran)
+function rcPitSide(r, e) {
+  const T = r.T, i = e.ti || 0, nx = T.nx[i] * T.pitSide, nz = T.nz[i] * T.pitSide;
+  const rx = -Math.cos(e.h), rz = Math.sin(e.h);
+  return nx * rx + nz * rz > 0 ? 'à droite' : 'à gauche';
+}
+function updateRCDash() {
+  const e = Game.race.rc.sc; if (!e) return;
+  $('#rc-spdv').innerHTML = Math.round(e.v * 3.6) + '<small>KM/H</small>';
 }
 
 /* ---------------- INIT ---------------- */
