@@ -1552,7 +1552,17 @@ class Race {
     }
     if (!c.pit) {
       dTarget = T.line[idx];
-      if (c.ovT > 0) { c.ovT -= dt; dTarget = c.ovSide * (T.hw - 1.5); }
+      // départ (1er tour) : chaque voiture part dans sa file de grille, le peloton s'étale sur toute la largeur,
+      // puis tout le monde converge progressivement vers la trajectoire avant le premier freinage
+      if (this.session === 'race' && !this.q && c.slot != null && c.dist < this.t1Brk() && c.d0 != null) {
+        if (c.fanOff == null) c.fanOff = rand(-1.3, 1.3);
+        const fan = clamp(c.d0 * 1.25 + c.fanOff, -T.hw + 1.3, T.hw - 1.3);
+        const prog = clamp((c.dist - c.slot) / Math.max(60, this.t1Brk() - c.slot), 0, 1);
+        const w = prog < .45 ? 0 : (prog - .45) / .55, sm = w * w * (3 - 2 * w);
+        dTarget = fan + (T.line[idx] - fan) * sm;
+      }
+      if (c.liftT > 0) { c.liftT -= dt; vt *= .975; }
+      if (c.ovT > 0) { c.ovT -= dt; const R = c.ovRef; dTarget = R && !R.pit && !R.dnf && Math.abs(mod(R.s - c.s + L / 2, L) - L / 2) < 40 ? clamp(R.d + c.ovSide * 2.8, -T.hw + 1.3, T.hw - 1.3) : c.ovSide * (T.hw - 1.5); }
       if (c.yieldT > 0) { c.yieldT -= dt; dTarget = c.yieldSide * (T.hw - (this.q ? .9 : 1.3)); vt *= .985; }
       if (c.pitReq && u > L - 320) dTarget = T.pitSide * (T.hw - 2);
       if (c.letPass > 0) { c.letPass -= dt; vt *= .96; }
@@ -1580,7 +1590,7 @@ class Race {
         const gap = mod(a.s - c.s, L); if (gap > 45) break;
         const lat = Math.abs(a.d - c.d);
         // qualifs : la voiture en tour lancé prend l'autre côté de la piste pour passer la voiture lente
-        if (this.q && c.qPhase === 'push' && a.qPhase !== 'push' && gap < 70 && c.ovT <= 0) { c.ovT = 2.2; c.ovSide = (a.yieldT > 0 ? -a.yieldSide : a.d >= 0 ? -1 : 1); }
+        if (this.q && c.qPhase === 'push' && a.qPhase !== 'push' && gap < 70 && c.ovT <= 0) { c.ovT = 2.2; c.ovRef = a; c.ovSide = (a.yieldT > 0 ? -a.yieldSide : a.d >= 0 ? -1 : 1); }
         if (gap < 30 && lat < 2.2 && straight) vt *= 1.012; // aspiration
         if (lat < 2.25 && gap < 14) {
           const lapping = c.dist - a.dist > L * .5 || (this.q && c.qPhase === 'push' && a.qPhase !== 'push');
@@ -1590,17 +1600,20 @@ class Race {
             if (a.mode === 'defend') p *= .4;
             if (a.team === c.team && c.hold) p = 0;
             if (a.isPlayer && a.manual) p *= .8;
-            if (!(FL && FL.noOv) && Math.random() < p * dt) { c.ovT = 4 + rand(0, 2); c.ovSide = a.d > .5 ? -1 : a.d < -.5 ? 1 : (c.d >= a.d ? 1 : -1); }
+            if (!(FL && FL.noOv) && Math.random() < p * dt) { c.ovT = 4 + rand(0, 2); c.ovRef = a; c.ovSide = a.d > .5 ? -1 : a.d < -.5 ? 1 : (c.d >= a.d ? 1 : -1); }
           }
           if (lat < 2.0 && gap < 9) { vt = Math.min(vt, a.v * (gap < 6.5 ? .96 : 1)); c.blockT += dt; }
         }
       }
       if (c.ovT <= 0) c.blockT = Math.max(0, c.blockT - dt * .2);
       // garder la ligne extérieure tant qu'une voiture est à côté
-      if (c.ovT > 0 && c.ovT < .3) {
+      if (c.ovT > 0 && c.ovT < .3 && (c.sbsT || 0) < 2.5 && (c.holdOutT || 0) < 2.5) {
         const b = act[(c.ix + 1) % n], f = act[(c.ix - 1 + n) % n];
-        if ((b !== c && mod(b.s - c.s, L) < 8) || (f !== c && mod(c.s - f.s, L) < 8)) c.ovT = .3;
+        if ((b !== c && mod(b.s - c.s, L) < 8 && Math.abs(b.d - c.d) < 3.4) || (f !== c && mod(c.s - f.s, L) < 8 && Math.abs(f.d - c.d) < 3.4)) { c.ovT = .3; c.holdOutT = (c.holdOutT || 0) + dt; }
       }
+      if (!(c.ovT > 0)) c.holdOutT = 0;
+      // côte à côte trop long sans prendre l'avantage : la voiture derrière lève le pied et se range derrière
+      if ((c.sbsT || 0) > 2.5 && !(c.liftT > 0)) { c.ovT = 0; c.liftT = 1.4; c.sbsT = 0; c.blockT = 0; }
     }
     if (this.q && !c.pit) { if (c.qPhase === 'out') vt *= .88; else if (c.qPhase === 'in') vt *= .86; }
     if (this.phase !== 'race') vt = 0;
@@ -1632,9 +1645,11 @@ class Race {
       c.d += c.dVel * dt;
     } else c.dVel = 0;
     // pas de chevauchement latéral entre deux voitures côte à côte
+    let besideAhead = false;
     if (!c.pit && n > 1) for (const k of [1, -1, 2, -2, 3, -3]) {
       const o = act[(c.ix + k + n) % n]; if (o === c || o.pit) continue;
       const gap = mod(o.s - c.s + L / 2, L) - L / 2; if (Math.abs(gap) > 5.8) continue;
+      if (gap > .4 && Math.abs(c.d - o.d) < 3.2) besideAhead = true;
       const dd = c.d - o.d;
       if (Math.abs(dd) < 2.35) {
         const sg = Math.sign(dd) || (c.ix > o.ix ? 1 : -1);
@@ -1646,6 +1661,7 @@ class Race {
         c.ovT = Math.min(c.ovT, .2);
       }
     }
+    c.sbsT = besideAhead && this.phase === 'race' ? (c.sbsT || 0) + dt : Math.max(0, (c.sbsT || 0) - dt * 2);
     // vitesse latérale réellement suivie, lissée : le cap de la voiture suit son vrai mouvement
     { const lv = dt > 0 ? (c.d - dStart) / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -6, 6) - (c.latV ?? lv)) * Math.min(1, dt * 8); }
     this.placeAI(c);
@@ -1730,7 +1746,7 @@ class Race {
   // dégâts (réglage : aucun / moyens / forts)
   hit(c, impact, kind, other) {
     if (!this.dmgLv || c.dnf || c.fin || this.phase === 'formation') return;
-    const amount = Math.max(0, impact - 5) * (this.dmgLv === 1 ? .9 : 2);
+    const amount = Math.max(0, impact - (kind === 'car' ? 8 : 5)) * (this.dmgLv === 1 ? .9 : 2);
     if (amount <= 0 || this.t - (c.lastHitT ?? -9) < .7) return; // un seul choc compté par contact
     c.lastHitT = this.t;
     const before = c.dmg || 0; c.hitT = this.t; c.hitPow = impact;
@@ -1769,6 +1785,13 @@ class Race {
     if (Math.abs(lat) > T.hw + 1.4) c.secOffF = true;
     c.pace = this.paceOf(c);
   }
+  // distance (depuis la ligne) du premier gros freinage : là où le peloton doit être en file
+  t1Brk() {
+    if (this._t1 != null) return this._t1;
+    const T = this.T; let mx = 0, at = 0;
+    for (let i = 0; i < T.N; i++) { const v = T.vp[i]; mx = Math.max(mx, v); if (i * T.ds > 120 && v < mx * .72) { at = i * T.ds; break; } }
+    return this._t1 = clamp(at || 400, 180, 1100) - 60;
+  }
   playerCollide(c) {
     for (const o of this.cars) {
       if (o === c || o.dnf || (o.pit && !c.pit)) continue;
@@ -1781,17 +1804,19 @@ class Race {
         if (Math.abs(al) > 2.5) {
           // choc avant / arrière : on sépare les voitures et on échange de la vitesse
           const p = (5.2 - Math.abs(al)) * Math.sign(al); c.x -= sh * p; c.z -= ch * p;
-          if (al > 0) { impact = Math.max(0, c.v - o.v); c.v = Math.max(0, o.v * .9 - impact * .15); if (!o.manual && !o.pit) o.v = Math.min(o.v + impact * .35, o.v + 6); }
-          else { impact = Math.max(0, o.v - c.v); c.v = Math.max(c.v, o.v * .97) + impact * .2; if (!o.manual && !o.pit) o.v = Math.max(0, o.v - impact * .5); }
+          // une touchette entre deux F1 : on se cale sur la vitesse de l'autre, petit échange, pas de rebond
+          if (al > 0) { impact = Math.max(0, c.v - o.v); c.v = Math.max(0, o.v * .985 - impact * .06); if (!o.manual && !o.pit) o.v = Math.min(o.v + impact * .2, o.v + 2.5); }
+          else { impact = Math.max(0, o.v - c.v); c.v = Math.max(c.v, o.v * .985) + Math.min(2.5, impact * .12); if (!o.manual && !o.pit) o.v = Math.max(0, o.v - impact * .25); }
         } else {
           // choc latéral : les deux voitures rebondissent
-          impact = Math.abs(c.v * Math.sin(wrapA(c.h - (o.h || 0)))) + Math.abs(c.latV || 0) * .6 + 2;
-          const p = (1.95 - Math.abs(sd)) * Math.sign(sd); c.x -= ch * p * .65; c.z += sh * p * .65;
-          c.h = wrapA(c.h + Math.sign(sd) * Math.min(.08, impact * .006)); c.v *= .975;
-          if (!o.manual && !o.pit) { o.d += n * Math.abs(p) * .35 + n * .1; o.dVel = n * Math.min(4, impact * .25); o.v *= .985; o.ovT = 0; }
+          // frottement de roues : les deux voitures s'écartent un peu, sans être projetées
+          impact = Math.abs(c.v * Math.sin(wrapA(c.h - (o.h || 0)))) * .7 + Math.abs(c.latV || 0) * .4 + 1;
+          const p = (1.95 - Math.abs(sd)) * Math.sign(sd); c.x -= ch * p * .55; c.z += sh * p * .55;
+          c.h = wrapA(c.h + Math.sign(sd) * Math.min(.025, impact * .0015)); c.v *= .994;
+          if (!o.manual && !o.pit) { o.d += n * Math.abs(p) * .45; o.dVel = n * Math.min(1.5, impact * .08); o.v *= .997; o.ovT = 0; }
         }
-        if (impact > 3) { this.hit(c, impact, 'car', o); this.hit(o, impact * .8, 'car', c); }
-        if (!this._bump || this.t - this._bump > 2) { this._bump = this.t; this.ev.push({ k: 'contact', c, o, impact }); }
+        if (impact > 6) { this.hit(c, impact, 'car', o); this.hit(o, impact * .8, 'car', c); }
+        if (impact > 4 && (!this._bump || this.t - this._bump > 2)) { this._bump = this.t; this.ev.push({ k: 'contact', c, o, impact }); }
       }
     }
   }
@@ -6937,7 +6962,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · IA plus réaliste sans contact et option 4K';
+const APP_VER = '17 déc. · départ réaliste et contacts plus doux';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
