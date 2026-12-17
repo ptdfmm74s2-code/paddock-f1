@@ -862,18 +862,26 @@ function buildTrack(def) {
   let line = new Float32Array(N);
   {
     const lim = hw - 1.25;
-    for (const [K, it] of [[16, 160], [8, 160], [4, 160], [2, 80]]) {
+    // relaxation « biharmonique » : minimise la courbure (et non la longueur) → extérieur, corde, extérieur
+    const PX = j => px[j] + nx[j] * line[j], PZ = j => pz[j] + nz[j] * line[j];
+    for (const [K, it] of [[32, 250], [16, 300], [8, 250], [4, 200], [2, 150]]) {
       for (let n = 0; n < it; n++) for (let i = 0; i < N; i++) {
-        const a = mod(i - K, N), b = (i + K) % N;
-        const mx = (px[a] + nx[a] * line[a] + px[b] + nx[b] * line[b]) * .5, mz = (pz[a] + nz[a] * line[a] + pz[b] + nz[b] * line[b]) * .5;
+        const a = mod(i - K, N), b = (i + K) % N, a2 = mod(i - 2 * K, N), b2 = (i + 2 * K) % N;
+        const mx = (4 * (PX(a) + PX(b)) - PX(a2) - PX(b2)) / 6, mz = (4 * (PZ(a) + PZ(b)) - PZ(a2) - PZ(b2)) / 6;
         const dn = (mx - px[i]) * nx[i] + (mz - pz[i]) * nz[i];
-        line[i] = clamp(line[i] + (dn - line[i]) * .7, -lim, lim);
+        line[i] = clamp(line[i] + (dn - line[i]) * .5, -lim, lim);
       }
     }
-    line = boxSmooth(line, 2);
+    // les vrais pilotes élargissent encore l'entrée et la sortie (surtout en épingle) : on ajoute une poussée vers
+    // l'extérieur avant et après chaque virage (et vers la corde en son milieu), puis on lisse
+    const hz = new Float32Array(N);
+    for (let i = 0; i < N; i++) hz[i] = (hw - 1.6) * Math.tanh(140 * (2 * k40[i] - k40[mod(i - 14, N)] - k40[(i + 14) % N]));
+    const hs = boxSmooth(boxSmooth(hz, 8), 6);
+    for (let i = 0; i < N; i++) line[i] = clamp(line[i] + .6 * hs[i], -lim, lim);
+    line = boxSmooth(line, 1);
   }
-  // pente latérale limitée (≈ 9 cm par mètre) : la voiture change de côté en douceur, comme un vrai pilote
-  { const mx = .09 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
+  // pente latérale limitée (≈ 20 cm par mètre, comme une entrée d'épingle) : la voiture change de côté en douceur
+  { const mx = .2 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
 
   // Côté des stands : vers l'intérieur de la boucle
   let cx = 0, cz = 0; for (let i = 0; i < N; i++) { cx += px[i]; cz += pz[i]; } cx /= N; cz /= N;
@@ -1668,8 +1676,10 @@ class Race {
       // anticipation : si la voiture suit la trajectoire idéale, on applique directement sa pente (aucun retard dans les virages)
       const onLine = dTarget === T.line[idx];
       const ff = onLine ? (T.line[(idx + 1) % T.N] - T.line[idx]) / T.ds * c.v : 0;
-      const want = clamp(ff + (dTarget - c.d) * 1.6, -8, 8), dv = c.dVel || 0;
-      c.dVel = dv + clamp(want - dv, -11 * dt, 11 * dt);
+      // sur la trajectoire : suivi précis (gain fort) ; pour doubler ou se ranger : mouvement plus progressif
+      const want = onLine ? clamp(ff + (dTarget - c.d) * 3.5, -15, 15) : clamp((dTarget - c.d) * 1.6, -4.5, 4.5), dv = c.dVel || 0;
+      const acc = onLine ? 30 : 9;
+      c.dVel = dv + clamp(want - dv, -acc * dt, acc * dt);
       c.d += c.dVel * dt;
     } else c.dVel = 0;
     // pas de chevauchement latéral entre deux voitures côte à côte
@@ -6990,7 +7000,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · trajectoires idéales pour l IA';
+const APP_VER = '17 déc. · vraie trajectoire F1 : extérieur, corde, extérieur';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
