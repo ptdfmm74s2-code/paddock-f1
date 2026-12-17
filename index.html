@@ -716,6 +716,34 @@ const Store = {
   savePrefs(p) { try { localStorage.setItem('paddock-f1-prefs', JSON.stringify(p)); } catch (e) { } },
 };
 
+/* Plein écran : cache la barre de l'heure, de la batterie et la barre de Safari quand l'appareil le permet
+   (iPad dans Safari, ordinateur, Android). Sur iPhone, Apple ne le permet pas aux pages web. */
+const FullScr = {
+  el() { return document.fullscreenElement || document.webkitFullscreenElement || null; },
+  avail() { const d = document.documentElement; return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) && (d.requestFullscreen || d.webkitRequestFullscreen)); },
+  wanted() { return Store.prefs().fullscreen !== false; },
+  enter() {
+    if (!this.avail() || this.el()) return;
+    const d = document.documentElement;
+    try {
+      const r = d.requestFullscreen ? d.requestFullscreen({ navigationUI: 'hide' }) : d.webkitRequestFullscreen();
+      if (r && r.catch) r.catch(() => { });
+    } catch (e) { }
+  },
+  exit() {
+    if (!this.el()) return;
+    try { const r = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen(); if (r && r.catch) r.catch(() => { }); } catch (e) { }
+  },
+  init() {
+    // le navigateur n'accepte le plein écran qu'après un appui : on le (re)demande à chaque appui sur un bouton du jeu
+    document.addEventListener('click', e => {
+      if (!this.wanted() || this.el()) return;
+      if (e.target && e.target.closest && e.target.closest('button, .btn, [data-gpt], [data-tmt]')) this.enter();
+    }, true);
+  },
+};
+FullScr.init();
+
 /* ---------------- ICÔNES (dessinées en SVG, à la place des emojis) ---------------- */
 const IC_P = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
@@ -7045,7 +7073,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · écrans ingénieur sans voile noir';
+const APP_VER = '18 déc. · plein écran';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7967,6 +7995,8 @@ function settingsModal(onClose) {
         <div class="opt"><label>Commentateur TV</label><div class="seg" id="st-cm"><button data-v="1" class="${p.comm ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.comm ? 'on' : ''}">Non</button></div></div>
         ${p.comm ? `<div class="opt"><label for="st-vc">Voix du commentateur</label><div style="display:flex;gap:6px;min-width:0"><select id="st-vc" class="btn" style="max-width:230px">${opts(p.voiceComm)}</select><button class="btn small" id="st-vct">Écouter</button></div></div>` : ''}
         <p class="muted" style="font-size:13px;margin:0">Un commentateur en français, façon direct à la télé : départ, dépassements, arrêts, accidents, safety car, arrivée et podium. Il se tait quand la radio parle. Choisis-lui une voix d'homme dynamique (par exemple Thomas en « Améliorée »).</p>
+        <div class="opt"><label>Plein écran</label>${FullScr.avail() ? `<div class="seg" id="st-fs"><button data-v="1" class="${p.fullscreen !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.fullscreen === false ? 'on' : ''}">Non</button></div>` : '<span class="muted" style="font-size:13px">Non disponible ici</span>'}</div>
+        <p class="muted" style="font-size:13px;margin:0">${FullScr.avail() ? 'Oui : la barre du haut (heure, date, Wi-Fi, batterie) et la barre de Safari disparaissent dès que tu appuies sur un bouton du jeu.' : 'Cet appareil ne permet pas de cacher la barre du haut (heure, batterie) depuis une page web. Sur iPad, ouvre le jeu dans Safari (pas depuis l\'icône de l\'écran d\'accueil) pour avoir le plein écran.'}</p>
         <div class="opt"><label>Tour de formation</label><div class="seg" id="st-fm"><button data-v="1" class="${p.formation !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.formation === false ? 'on' : ''}">Non</button></div></div>
         <div class="opt"><label>Cérémonie du podium</label><div class="seg" id="st-pd"><button data-v="1" class="${p.podium !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.podium === false ? 'on' : ''}">Non</button></div></div>
         <div class="opt"><label>Micro toujours prêt</label><div class="seg" id="st-mk"><button data-v="1" class="${p.micKeep !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.micKeep === false ? 'on' : ''}">Non</button></div></div>
@@ -8000,6 +8030,7 @@ function settingsModal(onClose) {
     seg('st-s', v => { p.sound = v === '1'; if (Game.raf) { Sfx.init(); p.sound ? Sfx.engineOn() : Sfx.engineOff(); } });
     seg('st-o', v => p.others = v === '1');
     seg('st-inc', v => p.incidents = v === '1');
+    seg('st-fs', v => { p.fullscreen = v === '1'; Store.savePrefs(p); p.fullscreen ? FullScr.enter() : FullScr.exit(); });
     if ($('#st-own')) $('#st-own').onclick = () => Lock.ask(draw);
     if ($('#st-own0')) $('#st-own0').onclick = () => { Lock.forget(); draw(); };
     $$('#st-lock button').forEach(b => b.onclick = async () => { $$('#st-lock button').forEach(x => x.disabled = true); toast('Envoi…', 1500); await Lock.set(b.dataset.v === '1', $('#st-lkm').value); draw(); });
