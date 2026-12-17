@@ -856,12 +856,24 @@ function buildTrack(def) {
     }
   }
 
-  // Trajectoire idéale (extérieur → corde → extérieur)
+  // Trajectoire idéale (extérieur → corde → extérieur) : ligne à courbure minimale dans les limites de la piste,
+  // obtenue par relaxation (chaque point est tiré vers la corde de ses voisins), d'abord à grande échelle puis fine.
+  // C'est la ligne la plus « ouverte » possible : entrée large, point de corde à la corde, sortie en utilisant toute la piste.
   let line = new Float32Array(N);
-  for (let i = 0; i < N; i++) line[i] = (hw - 1.6) * Math.tanh(140 * (2 * k40[i] - k40[mod(i - 14, N)] - k40[(i + 14) % N]));
-  line = boxSmooth(boxSmooth(line, 8), 6);
-  // pente latérale limitée (≈ 5 cm par mètre) : la voiture change de côté en douceur, comme un vrai pilote
-  { const mx = .05 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
+  {
+    const lim = hw - 1.25;
+    for (const [K, it] of [[16, 160], [8, 160], [4, 160], [2, 80]]) {
+      for (let n = 0; n < it; n++) for (let i = 0; i < N; i++) {
+        const a = mod(i - K, N), b = (i + K) % N;
+        const mx = (px[a] + nx[a] * line[a] + px[b] + nx[b] * line[b]) * .5, mz = (pz[a] + nz[a] * line[a] + pz[b] + nz[b] * line[b]) * .5;
+        const dn = (mx - px[i]) * nx[i] + (mz - pz[i]) * nz[i];
+        line[i] = clamp(line[i] + (dn - line[i]) * .7, -lim, lim);
+      }
+    }
+    line = boxSmooth(line, 2);
+  }
+  // pente latérale limitée (≈ 9 cm par mètre) : la voiture change de côté en douceur, comme un vrai pilote
+  { const mx = .09 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
 
   // Côté des stands : vers l'intérieur de la boucle
   let cx = 0, cz = 0; for (let i = 0; i < N; i++) { cx += px[i]; cz += pz[i]; } cx /= N; cz /= N;
@@ -887,6 +899,17 @@ function buildTrack(def) {
 }
 
 // Position monde à partir de (s, d) avec interpolation
+// rapport entre la distance réelle parcourue à un décalage latéral et la distance sur l'axe (plus court à la corde)
+function arcF(T, i, d1, d2) {
+  if (!T.kg) { // courbure géométrique exacte (rapport de longueur à 1 m de l'axe), calculée une fois
+    const N = T.N, g = new Float32Array(N), kg = new Float32Array(N);
+    for (let j = 0; j < N; j++) { const q = (j + 1) % N; g[j] = 1 - Math.hypot(T.px[q] + T.nx[q] - T.px[j] - T.nx[j], T.pz[q] + T.nz[q] - T.pz[j] - T.nz[j]) / T.ds; }
+    for (let j = 0; j < N; j++) { const a = g[mod(j - 1, N)], b = g[j], c = g[(j + 1) % N]; kg[j] = Math.abs(a) > Math.abs(b) ? (Math.abs(a) > Math.abs(c) ? a : c) : (Math.abs(b) > Math.abs(c) ? b : c); }
+    T.kg = kg;
+  }
+  // on prend le cas le plus défavorable des deux voitures (la plus proche de la corde)
+  const k = T.kg[i]; return clamp(Math.min(1 - k * d1, 1 - k * d2), .5, 1.5);
+}
 function trackPoint(T, s, d, out) {
   const f = mod(s, T.L) / T.ds, i = Math.floor(f) % T.N, j = (i + 1) % T.N, u = f - Math.floor(f);
   const nxv = T.nx[i] + (T.nx[j] - T.nx[i]) * u, nzv = T.nz[i] + (T.nz[j] - T.nz[i]) * u;
@@ -1618,7 +1641,7 @@ class Race {
     if (this.q && !c.pit) { if (c.qPhase === 'out') vt *= .88; else if (c.qPhase === 'in') vt *= .86; }
     if (this.phase !== 'race') vt = 0;
     // voiture juste devant sur la même ligne : on cale sa vitesse en douceur (évite les à-coups de l'anti-chevauchement)
-    if (!c.pit && n > 1) for (let k = 1; k <= Math.min(3, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L); if (gap < 15 && Math.abs(a.d - c.d) < 2.4) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3)); }
+    if (!c.pit && n > 1) for (let k = 1; k <= Math.min(3, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L) * arcF(T, idx, c.d, a.d); if (gap < 15 && Math.abs(a.d - c.d) < 2.4) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3)); }
     // dynamique longitudinale
     if (!c.pit && T.vp[idx] > 70) vt *= 1 + (((c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf)) - 1) * .5;
     if (vt > c.v) { c.v = Math.min(vt, c.v + aAccE(c.v, c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf) * dt * 1.05); c.thr = 1; c.brk = 0; }
@@ -1628,10 +1651,12 @@ class Race {
     if (!c.pit && n > 1) {
       for (let k = 1; k <= Math.min(3, n - 1); k++) {
         const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue;
-        const gap = mod(a.s - (c.s + c.v * dt), L); if (gap > 12) break;
-        if (gap < 5.9 && Math.abs(a.d - c.d) < 2.15) { c.dist -= (5.9 - gap); c.sbv = Math.min(2, (c.sbv || 0) + (5.9 - gap)); c.v = Math.min(c.v, a.v); }
+        const gap = mod(a.s - (c.s + c.v * dt), L); if (gap > 14) break;
+        // écart mesuré sur l'axe de la piste → converti en vrai écart à l'endroit où roulent les voitures (corde ou extérieur)
+        const need = 5.9 / arcF(T, idx, c.d, a.d);
+        if (gap < need && Math.abs(a.d - c.d) < 2.15) { c.dist -= (need - gap); c.sbv = Math.min(2, (c.sbv || 0) + (need - gap)); c.v = Math.min(c.v, a.v); }
         // le recalage affiché ne doit jamais faire entrer la voiture dans celle de devant
-        if (c.sbv && Math.abs(a.d - c.d) < 2.15) c.sbv = Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - 5.9));
+        if (c.sbv && Math.abs(a.d - c.d) < 2.15) c.sbv = Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - need));
       }
     }
     // recalage affiché progressivement (pas de saut visible)
@@ -1640,15 +1665,18 @@ class Race {
     // déplacement latéral progressif (accélération latérale limitée) : trajectoire fluide, sans zigzag
     const dStart = c.d;
     if (dTarget != null) {
-      const want = clamp((dTarget - c.d) * 1.6, -4, 4), dv = c.dVel || 0;
-      c.dVel = dv + clamp(want - dv, -7 * dt, 7 * dt);
+      // anticipation : si la voiture suit la trajectoire idéale, on applique directement sa pente (aucun retard dans les virages)
+      const onLine = dTarget === T.line[idx];
+      const ff = onLine ? (T.line[(idx + 1) % T.N] - T.line[idx]) / T.ds * c.v : 0;
+      const want = clamp(ff + (dTarget - c.d) * 1.6, -8, 8), dv = c.dVel || 0;
+      c.dVel = dv + clamp(want - dv, -11 * dt, 11 * dt);
       c.d += c.dVel * dt;
     } else c.dVel = 0;
     // pas de chevauchement latéral entre deux voitures côte à côte
     let besideAhead = false;
     if (!c.pit && n > 1) for (const k of [1, -1, 2, -2, 3, -3]) {
       const o = act[(c.ix + k + n) % n]; if (o === c || o.pit) continue;
-      const gap = mod(o.s - c.s + L / 2, L) - L / 2; if (Math.abs(gap) > 5.8) continue;
+      const gap = (mod(o.s - c.s + L / 2, L) - L / 2) * arcF(T, idx, c.d, o.d); if (Math.abs(gap) > 5.8) continue;
       if (gap > .4 && Math.abs(c.d - o.d) < 3.2) besideAhead = true;
       const dd = c.d - o.d;
       if (Math.abs(dd) < 2.35) {
@@ -6962,7 +6990,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '17 déc. · départ réaliste et contacts plus doux';
+const APP_VER = '17 déc. · trajectoires idéales pour l IA';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
