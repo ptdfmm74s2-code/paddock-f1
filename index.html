@@ -69,6 +69,9 @@ h1, h2, h3 { margin: 0; line-height: 1.1; text-wrap: balance; }
 
 /* ---------- Écrans menus ---------- */
 .wrap { max-width: 1100px; margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 16px 60px; }
+/* écran « Course à deux » : centré au milieu de l'écran et un peu plus grand */
+.wrap.mcenter { min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+@media (min-width: 700px) and (min-height: 600px) { .wrap.mcenter { zoom: 1.12; min-height: calc(100% / 1.12); } }
 .hero { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; background:
   radial-gradient(1200px 500px at 70% -10%, rgba(225, 6, 0, .28), transparent 60%),
   repeating-linear-gradient(115deg, transparent 0 38px, rgba(255, 255, 255, .025) 38px 40px), var(--bg); }
@@ -6736,7 +6739,7 @@ document.addEventListener('visibilitychange', () => {
 function mpCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 4; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
 function renderMulti() {
   const el = $('#scr-setup');
-  el.innerHTML = `<div class="wrap">
+  el.innerHTML = `<div class="wrap mcenter">
     <div class="topbar"><button class="btn small" id="m-back">Retour</button><h2>Course à deux</h2></div>
     <div class="grid2">
       <div class="card" style="display:grid;gap:10px;align-content:start"><h3 class="kicker">Créer une partie</h3>
@@ -7073,7 +7076,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · plein écran';
+const APP_VER = '18 déc. · course à deux centrée';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
