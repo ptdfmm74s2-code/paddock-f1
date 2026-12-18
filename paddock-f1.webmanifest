@@ -7,7 +7,7 @@
   "background_color": "#07090D",
   "theme_color": "#07090D",
   "icons": [
-    { "src": "paddock-f1-icon.png?v=2", "sizes": "180x180", "type": "image/png" },
-    { "src": "paddock-f1-icon-512.png?v=2", "sizes": "512x512", "type": "image/png" }
+    { "src": "paddock-f1-icon.png?v=3", "sizes": "180x180", "type": "image/png" },
+    { "src": "paddock-f1-icon-512.png?v=3", "sizes": "512x512", "type": "image/png" }
   ]
 }
