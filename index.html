@@ -495,6 +495,7 @@ input, select, textarea { font-size: max(16px, 1em) !important; }
 .screen:not(.race), #modal-card { font-family: var(--fm); }
 .screen:not(.race) { background-color: #0b0c10; background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.022) 0 4px, transparent 4px 8px), repeating-linear-gradient(-45deg, rgba(0,0,0,.3) 0 4px, transparent 4px 8px); }
 svg.ic { display: none; }
+.trow .mv svg.ic { display: inline-block; }  /* seules icônes gardées : flèches vert / rouge du classement */
 .screen:not(.race) .muted { color: #a6b0c3; }
 .btn, #modal-card .btn { border: 1px solid var(--kl); background: linear-gradient(180deg, var(--k1), var(--k2)); border-radius: 999px; padding: 11px 20px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; box-shadow: 0 4px 0 #04060b; transition: transform .08s, box-shadow .08s, filter .15s; }
 .btn:hover, #modal-card .btn:hover { filter: brightness(1.15); background: linear-gradient(180deg, var(--k1), var(--k2)); }
@@ -7083,7 +7084,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · photos des voitures';
+const APP_VER = '18 déc. · flèches de dépassement';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7652,7 +7653,7 @@ function renderTower(el, full) {
     const s = mv[c.code] || (mv[c.code] = { p: i + 1, d: 0, n: 0, t: -1e9 });
     if (s.p !== i + 1) { if (!first) { const n = s.p - (i + 1); s.n = s.d && Math.sign(n) === s.d && (now - s.t) / 1000 < SLIDE ? s.n + n : n; s.d = Math.sign(n); s.t = now; } s.p = i + 1; }
     const age = (now - s.t) / 1000, act = s.d !== 0 && age < SLIDE + .05;
-    const mvHTML = act ? `<span class="mv ${s.d > 0 ? 'up' : 'dn'}" style="transform:scale(${(1 + .45 * Math.max(0, 1 - age / .3)).toFixed(2)})">${ic(s.d > 0 ? 'up' : 'down')}</span>` : '<span class="mv"></span>';
+    const mvHTML = (s.d !== 0 && age < 3) ? `<span class="mv ${s.d > 0 ? 'up' : 'dn'}" style="transform:scale(${(1 + .45 * Math.max(0, 1 - age / .3)).toFixed(2)})">${icSvg(s.d > 0 ? 'up' : 'down')}</span>` : '<span class="mv"></span>';
     if (r.q) { const p = c.qOut || r.q.part, t = c.qT[p - 1], t0 = r.order[0].qT[r.q.part - 1]; g = !isFinite(t) ? (c.qOut ? '—' : c.qPhase === 'garage' ? 'GARAGE' : c.qPhase === 'out' ? 'SORTIE' : c.qPhase === 'push' ? 'TOUR' : 'RETOUR') : c.qOut || i === 0 || !isFinite(t0) ? fmtLap(t) : fmtGap(t - t0); }
     else if (c.dnf) g = 'OUT';
     else if (c.pit) g = 'STAND';
