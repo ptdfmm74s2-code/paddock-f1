@@ -1023,6 +1023,27 @@ function pitWallLat(T, u) {
   const lane = Math.abs(pitLat(T, u)) - 4.3;
   return lane < T.hw + 1.6 ? 0 : Math.min(T.hw + 4.5, lane);
 }
+// Position (u, distance depuis l'entrée des stands) du centre du garage de l'équipe ti
+function garU(T, ti) {
+  if (!T.garUs) {
+    const ps = T.pitSide, L = T.L, p = {}, lane = [], us = [], lim = T.pitLen - 104;
+    for (let u = 0; u <= T.pitLen; u += 2) { trackPoint(T, L - T.pitIn + u, pitLat(T, u), p); lane.push(p.x, p.z); }
+    const fits = (u, prev) => {
+      const q = trackPoint(T, L - T.pitIn + u, ps * (T.pitOff + 9), {});
+      if (prev && Math.hypot(q.x - prev.x, q.z - prev.z) < 18.5) return null; // garage de 17,3 m de large
+      const ch = Math.cos(q.h), sh = Math.sin(q.h), gx = ps * 4.5; // ouverture du garage
+      for (const lz of [-8.65, -4, 0, 4, 8.65]) {
+        const x = q.x + gx * ch + lz * sh, z = q.z - gx * sh + lz * ch;
+        for (let k = 0; k < lane.length; k += 2) if (Math.hypot(lane[k] - x, lane[k + 1] - z) < 4.2) return null;
+      }
+      return q;
+    };
+    let u = T.box0, prev = null;
+    for (let ti = 0; ti < TEAMS.length && u <= lim; ti++) { let q; while (!(q = fits(u, prev)) && u <= lim) u += 1; if (!q) break; us.push(u); prev = q; u += 20; }
+    T.garUs = us.length === TEAMS.length ? us : TEAMS.map((t, ti) => T.box0 + ti * 20);
+  }
+  return T.garUs[ti] ?? T.box0 + ti * 20;
+}
 // Indice du point le plus proche (recherche locale autour d'un indice connu)
 function nearestIdx(T, x, z, hint, rad = 30) {
   let best = hint, bd = 1e18;
@@ -1085,7 +1106,7 @@ class Race {
     const slot = {};
     for (const c of this.cars) {
       const ti = TEAMS.indexOf(c.team), k = slot[ti] = (slot[ti] || 0) + 1;
-      c.qBox = T.box0 + ti * 20 + (k > 1 ? 9 : 0);
+      c.qBox = garU(T, ti) + (k > 1 ? 4.5 : -4.5);
       c.qT = [Infinity, Infinity, Infinity]; c.qOut = 0; c.qRuns = 0; c.qPushLeft = 0;
       c.dist = -T.pitIn + c.qBox; c.d = pitLat(T, c.qBox); c.v = 0;
       this.toGarage(c);
@@ -1238,8 +1259,8 @@ class Race {
     const T = this.T, slow = this.q ? 0 : Math.random() < .05 ? rand(1.5, 5) : 0;
     const fix = !this.q && c.dmg > 12 ? (c.dmg > 45 ? rand(9, 13) : rand(5, 7)) : 0; // changement d'aileron avant / réparations
     if (this.rc && this.rc.red && c.redSlot != null) { c.pit = { done: false, t: 0, dur: Infinity, slow: 0, fix: 0, red: true, box: c.redSlot }; c.lastPitLap = c.lapsDone; this.ev.push({ k: 'pitin', c, red: true }); return; }
-    if (c.penPit && !this.q) { c.pit = { done: c.penPit === 'dt', t: 0, dur: c.penPit === 'sg' ? 10 : 0, slow: 0, fix: 0, pen: c.penPit, box: T.box0 + TEAMS.indexOf(c.team) * 20 }; c.lastPitLap = c.lapsDone; this.ev.push({ k: 'pitin', c }); return; }
-    c.pit = { done: false, t: 0, dur: this.q ? 1 : Math.max(1.8, 2.3 + rand(0, .5) - (c.team === this.myTeam ? this.pitUpg * .15 : 0) + slow) + fix, slow, fix, box: this.q ? c.qBox : T.box0 + TEAMS.indexOf(c.team) * 20 };
+    if (c.penPit && !this.q) { c.pit = { done: c.penPit === 'dt', t: 0, dur: c.penPit === 'sg' ? 10 : 0, slow: 0, fix: 0, pen: c.penPit, box: garU(T, TEAMS.indexOf(c.team)) }; c.lastPitLap = c.lapsDone; this.ev.push({ k: 'pitin', c }); return; }
+    c.pit = { done: false, t: 0, dur: this.q ? 1 : Math.max(1.8, 2.3 + rand(0, .5) - (c.team === this.myTeam ? this.pitUpg * .15 : 0) + slow) + fix, slow, fix, box: this.q ? c.qBox : garU(T, TEAMS.indexOf(c.team)) };
     c.lastPitLap = c.lapsDone;
     this.ev.push({ k: 'pitin', c });
   }
@@ -1464,6 +1485,18 @@ class Race {
     c.x = p.x; c.z = p.z; c.y = p.y; c.ti = p.i;
     // cap = direction réelle du déplacement : tangente de la courbe lisse + lacet du changement de ligne
     c.h = p.h - Math.atan2(c.latV ?? c.dVel ?? 0, Math.max(c.v, 6));
+    if (this.q && c.gOff > 0 && c.qBox != null) this.gBoxPlace(c);
+  }
+  // garage (qualifs) : repère du garage de l'équipe (centre à pitOff + 9, 17 m de large, 9 m de profondeur)
+  gBoxPlace(c) {
+    const T = this.T, ti = TEAMS.indexOf(c.team); if (ti < 0) { c.gYaw = null; return; }
+    const ps = T.pitSide, u = garU(T, ti), G = trackPoint(T, T.L - T.pitIn + u, ps * (T.pitOff + 9), this.tmpG || (this.tmpG = {}));
+    const ch = Math.cos(G.h), sh = Math.sin(G.h), lz = c.qBox - u, g = c.gOff;
+    // profondeur : 0 (voie de travail, 9 m devant le centre) à 7 (centre de la voiture 0,6 m devant le centre du box, nez dedans)
+    const gx = -ps * (g * 8.4 / 7 - 9), x = G.x + gx * ch + lz * sh, z = G.z - gx * sh + lz * ch;
+    const w = g <= .5 ? 0 : g >= 4 ? 1 : ((g - .5) / 3.5) ** 2 * (3 - 2 * (g - .5) / 3.5);
+    c.x += (x - c.x) * w; c.z += (z - c.z) * w; c.y += (G.y - c.y) * w;
+    c.gYaw = Math.atan2(ps * ch, -ps * sh); // nez vers la voie des stands, dans l'axe du garage
   }
   autoComp(c) {
     const ideal = idealFor(this.w); if (ideal) return ideal;
@@ -2551,7 +2584,7 @@ class World {
     // voie des stands
     const uOf = i => mod(i * T.ds - (L - T.pitIn), L), inPit = i => uOf(i) <= T.pitLen;
     const pitMat = new THREE.MeshStandardMaterial({ map: TEX.asphalt, color: 0xd0d0d0, roughness: .85, side: THREE.DoubleSide });
-    const gS = T.box0 - 10, gE = T.box0 + (TEAMS.length - 1) * 20 + 10, inGar = u => u > gS && u < gE;
+    const gS = garU(T, 0) - 10, gE = garU(T, TEAMS.length - 1) + 10, inGar = u => u > gS && u < gE;
     const laneIn = i => { const u = uOf(i), a = Math.abs(pitLat(T, u)), pw = pitWallLat(T, u); return pw > 0 ? Math.min(a - 3.6, pw + .2) : a - 3.6; };
     const laneOut = i => { const u = uOf(i), a = Math.abs(pitLat(T, u)); return inGar(u) ? Math.max(a + 3.6, T.pitOff + 4.6) : a + 3.6; };
     s.add(recv(new THREE.Mesh(ribbon(T, i => Math.min(T.pitSide * laneIn(i), T.pitSide * laneOut(i)), i => Math.max(T.pitSide * laneIn(i), T.pitSide * laneOut(i)), .05, { filter: inPit, uvScale: 8 }), pitMat)));
@@ -2674,7 +2707,7 @@ class World {
     }
     // garages et bâtiment des stands
     TEAMS.forEach((t, ti) => {
-      const u = T.box0 + ti * 20, q = trackPoint(T, L - T.pitIn + u, T.pitSide * (T.pitOff + 9), {});
+      const u = garU(T, ti), q = trackPoint(T, L - T.pitIn + u, T.pitSide * (T.pitOff + 9), {});
       // garage ouvert : intérieur éclairé, mur du fond aux couleurs de l'équipe, armoires, pneus
       const G = new THREE.Group(); G.position.set(q.x, q.y, q.z); G.rotation.y = q.h; s.add(G);
       const ps = T.pitSide, inS = 'std';
@@ -2819,7 +2852,7 @@ class World {
     const tents = [];
     for (let k = 0; k < 4; k++) { const u = T.box0 + 100 + (k - 1.5) * 40, q = trackPoint(T, L - T.pitIn + u, T.pitSide * (T.pitOff + 42), {}), i = q.i; tents.push(Kit.mat(q.x, q.y, q.z, T.nx[i] * T.pitSide, T.nz[i] * T.pitSide)); }
     Kit.place(s, 'tent', tents, { shadow: Q >= 2 });
-    { const q = trackPoint(T, L - T.pitIn + T.box0 + 238, T.pitSide * (T.pitOff + 19), {}), i = q.i; Kit.place(s, 'tower', [Kit.mat(q.x, q.y, q.z, T.nx[i] * T.pitSide, T.nz[i] * T.pitSide, 1.2, 1.2, 1.2)], { shadow: Q >= 2 }); }
+    { const q = trackPoint(T, L - T.pitIn + Math.max(T.box0 + 238, garU(T, TEAMS.length - 1) + 32), T.pitSide * (T.pitOff + 19), {}), i = q.i; Kit.place(s, 'tower', [Kit.mat(q.x, q.y, q.z, T.nx[i] * T.pitSide, T.nz[i] * T.pitSide, 1.2, 1.2, 1.2)], { shadow: Q >= 2 }); }
     // montgolfières qui dérivent lentement dans le ciel
     if (!info.night && !info.street) {
       const names = ['balloon_a', 'balloon_b', 'balloon_c', 'balloon_d'].filter(k => Kit.has(k)), cx = (T.minX + T.maxX) / 2, cz = (T.minZ + T.maxZ) / 2, R = Math.max(T.maxX - T.minX, T.maxZ - T.minZ) * .6 + 200;
@@ -3065,6 +3098,7 @@ class World {
     if (this.balloons) for (const b of this.balloons) b.g.position.set(b.x + Math.sin(this.time * .01 * b.sp + b.ph) * 60, b.y + Math.sin(this.time * .05 + b.ph) * 4, b.z + Math.cos(this.time * .008 * b.sp + b.ph) * 60);
     const blink = Math.floor(this.time * 4) % 2 === 0;
     for (const [c, m] of this.cars) {
+      const yPrev = m.g.rotation.y;
       m.g.position.set(c.x, c.y, c.z);
       // cap lissé (voitures de l'ordinateur) : supprime les petites saccades de direction
       if (!c.manual && m.hs !== undefined && Math.abs(c.h - m.hs) < .6) m.hs += (((c.h - m.hs + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * (1 - Math.exp(-dt * 12)); else m.hs = c.h;
@@ -3084,13 +3118,20 @@ class World {
       m.g.position.y += m.lift; m.g.rotation.z = m.roll;
       if (m.comp !== c.comp) { m.comp = c.comp; if (m.sides && m.sides.length) { const sm = WheelGLB.sideMat(c.comp); m.sides.forEach(x => x.material = sm); } if (m.hq) { m.ringMat.map = sidewallTex(c.comp); m.ringMat.map.encoding = THREE.sRGBEncoding; m.ringMat.needsUpdate = true; } else m.ringMat.color.set(COMP[c.comp].c).convertSRGBToLinear(); }
       // roues qui tournent et braquent
-      m.spin = (m.spin + (c.v + (c.rv || 0)) * dt / .37) % (Math.PI * 2);
+      // distance réellement parcourue depuis l'image précédente (projetée sur l'axe de la voiture : négative en marche arrière)
+      // → juste dans tous les cas : piste, voie des stands, sortie des stands, poussée au garage, vitesse x2/x4/x8
+      let trav = 0;
+      if (m.wx !== undefined) { const ddx = c.x - m.wx, ddz = c.z - m.wz; trav = ddx * Math.sin(yPrev) + ddz * Math.cos(yPrev); if (!(Math.abs(trav) < 150)) trav = 0; }
+      m.wx = c.x; m.wz = c.z;
       let st0;
       if (c.manual) st0 = -(c.steer || 0) * .35;
-      else { const pv = m.hPrev === undefined ? m.hs : m.hPrev; const dh = ((m.hs - pv + Math.PI * 3) % (Math.PI * 2)) - Math.PI; m.hPrev = m.hs; const yr = dt > 0 ? dh / dt : 0; st0 = c.v > 1 ? Math.atan(3.6 * yr / Math.max(c.v, 5)) * 1.15 : (m.stS || 0); }
+      else if (c.pit && (c.pit.garage || c.gOff > 0)) { st0 = 0; m.hPrev = undefined; } // poussée par les mécaniciens : roues droites
+      else { const pv = m.hPrev === undefined ? m.hs : m.hPrev; const dh = ((m.hs - pv + Math.PI * 3) % (Math.PI * 2)) - Math.PI; m.hPrev = m.hs; const vs = dt > 0 ? Math.abs(trav) / dt : 0; st0 = vs > 1 ? Math.atan(3.6 * (dh / dt) / Math.max(vs, 5)) * 1.15 : (m.stS || 0); }
       m.stS = m.stS === undefined ? st0 : m.stS + (st0 - m.stS) * (1 - Math.exp(-dt * (c.manual ? 30 : 6)));
       const st = m.stS;
-      m.wheels.forEach((wh, k) => { wh.w.rotation.x = m.spin; if (k < 2) wh.pivot.rotation.y = clamp(st, -.4, .4); });
+      // angle = distance / rayon ; la jante a 10 branches (une tous les 0,63 rad) : au-delà d'environ 0,3 rad par image
+      // l'oeil la voit s'arrêter ou tourner à l'envers (effet stroboscopique, la voiture semble glisser) : on plafonne le pas affiché
+      m.wheels.forEach((wh, k) => { const da = trav / (wh.rad || wh.r || .37); wh.a = ((wh.a || 0) + clamp(da, -.22, .22)) % (Math.PI * 2); wh.w.rotation.x = wh.a; if (k < 2) wh.pivot.rotation.y = clamp(st, -.4, .4); });
       // le volant tourne avec la direction
       if (m.sw && m.sw.length) { const a = clamp(-st * 2.6, -1.5, 1.5); if (m.swA !== a) { m.swA = a; for (const p of m.sw) p.quaternion.setFromAxisAngle(CarGLB.SWA, a); } }
       m.rainL.material.color.copy(r.w > .15 && blink ? this.cRed : this.cRain);
@@ -3536,7 +3577,7 @@ function makeCarHQ(c, Q) {
       const det = WheelGLB.build(c.comp, r, wd, s, sh); sides.push(...det.userData.side);
       const lod = new THREE.LOD(); lod.addLevel(det, 0); lod.addLevel(simple, Q >= 3 ? 45 : Q >= 2 ? 28 : 16); w.add(lod);
     } else w.add(simple);
-    return { pivot, w, r: y };
+    return { pivot, w, r: y, rad: r };
   });
   add(G.helmet, new THREE.MeshPhysicalMaterial({ map: helmetTex(t, d), roughness: .25, clearcoat: 1, clearcoatRoughness: .05 }), 0, .85, .1);
   add(G.visor, new THREE.MeshStandardMaterial({ color: 0x0a0d12, roughness: .2, metalness: .7, envMapIntensity: .6 }), 0, .85, .1);
@@ -4005,9 +4046,9 @@ Object.assign(World.prototype, {
     // équipes des stands devant chaque garage
     const L = T.L;
     TEAMS.forEach((t, ti) => {
-      const u = T.box0 + ti * 20;
+      const u = garU(T, ti);
       for (let k = 0; k < 9; k++) {
-        const inside = k >= 6, off = T.pitSide * (inside ? T.pitOff + 7 + (k % 3) * 1.5 : T.pitOff + 5.4 + (k % 2) * .9), q = trackPoint(T, L - T.pitIn + u + (inside ? -4 + (k - 6) * 4 : -5 + (k % 3) * 4 + (k > 2 ? 1.5 : 0)), off, {});
+        const inside = k >= 6, off = T.pitSide * (inside ? T.pitOff + 7 + (k % 3) * 1.5 : T.pitOff + 5.4 + (k % 2) * .9), q = trackPoint(T, L - T.pitIn + u + (inside ? (k - 7) * 1.2 : [-7, -1.5, 0, 1.5, 7, 7.6][k]), off, {});
         const it = { x: q.x, y: q.y, z: q.z, h: q.h - Math.PI / 2 * T.pitSide + (Math.random() - .5), color: k === 0 ? '#ffffff' : t.color };
         if (MechGLB.st === 'ready') { const P = MechGLB.make(t, Math.random() < .45, 'lo'); P.g.position.set(it.x, it.y, it.z); P.g.rotation.y = it.h; P.ph = Math.random(); P.pose = k === 0 && Math.random() < .5 ? 'wave' : 'idle'; s.add(P.g); (this.mechStatic || (this.mechStatic = [])).push(P); mPose(P, 'idle', 0, P.ph); }
         else people.push(it);
@@ -4504,7 +4545,7 @@ World.prototype.syncGarage = function (dt) {
     if (!P || (!P.garage && g <= 0)) { const k = crews.get(c); if (k) k.g.visible = false; continue; }
     const i = c.ti || 0, nx = T.nx[i] * T.pitSide, nz = T.nz[i] * T.pitSide;
     // rotation : nez vers la voie des stands une fois dans le garage
-    const yIn = Math.atan2(-nx, -nz), k = ez(g / 4.5), yaw = aLerp(c.h, yIn, k);
+    const yIn = c.gYaw ?? Math.atan2(-nx, -nz), k = ez(g / 4.5), yaw = aLerp(c.h, yIn, k);
     m.g.rotation.y = yaw; m.hs = yaw;
     // mécaniciens
     const pushing = P.garage ? (g < 7 || (c.gT || 0) < 1.8) : g > 0;
@@ -7084,7 +7125,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · flèches de dépassement';
+const APP_VER = '18 déc. · garages et roues aux stands';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
