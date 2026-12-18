@@ -970,6 +970,34 @@ function buildTrack(def) {
   // pente latérale limitée (≈ 20 cm par mètre, comme une entrée d'épingle) : la voiture change de côté en douceur
   { const mx = .2 * ds; for (let it = 0; it < 3; it++) { for (let i = 0; i < N; i++) { const pv = line[mod(i - 1, N)]; line[i] = clamp(line[i], pv - mx, pv + mx); } for (let i = N - 1; i >= 0; i--) { const nv = line[(i + 1) % N]; line[i] = clamp(line[i], nv - mx, nv + mx); } } }
 
+  // Profil de vitesse recalculé avec le rayon de la trajectoire réellement suivie (cercle par 3 points à ±20 m) :
+  // dans les enchaînements rapides la trajectoire coupe les cordes, son rayon est bien plus grand que celui de l'axe.
+  // On garde le plus grand des deux rayons : plus de freinages pour des courbes que la trajectoire efface.
+  // la trajectoire est arrondie là où elle touche le bord de la piste (plus de cassure au point de saturation)
+  line = boxSmooth(line, 2);
+  const vpC = Float32Array.from(vp), Rv = new Float32Array(N);
+  {
+    const LX = new Float32Array(N), LZ = new Float32Array(N);
+    for (let i = 0; i < N; i++) { LX[i] = px[i] + nx[i] * line[i]; LZ[i] = pz[i] + nz[i] * line[i]; }
+    for (let i = 0; i < N; i++) {
+      const a = mod(i - 4, N), b = (i + 4) % N;
+      const cr = (LX[i] - LX[a]) * (LZ[b] - LZ[a]) - (LZ[i] - LZ[a]) * (LX[b] - LX[a]);
+      const kl = 2 * Math.abs(cr) / Math.max(1e-6, Math.hypot(LX[i] - LX[a], LZ[i] - LZ[a]) * Math.hypot(LX[b] - LX[i], LZ[b] - LZ[i]) * Math.hypot(LX[b] - LX[a], LZ[b] - LZ[a]));
+      Rv[i] = Math.max(1 / Math.max(Math.abs(k[i]), 1e-5), 1 / Math.max(kl, 1e-5));
+    }
+    for (let i = 0; i < N; i++) vp[i] = Rv[i] >= 147 ? VTOP : Math.min(VTOP, Math.sqrt(17.66 * Rv[i] / (1 - Rv[i] / 147.8)));
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = N - 1; i >= 0; i--) { const nx_ = vp[(i + 1) % N]; vp[i] = Math.min(vp[i], Math.sqrt(nx_ * nx_ + 2 * aDec(nx_) * ds)); }
+      for (let i = 0; i < N; i++) { const pv = vp[mod(i - 1, N)]; vp[i] = Math.min(vp[i], Math.sqrt(pv * pv + 2 * aAcc(pv) * ds)); }
+    }
+  }
+  // l'IA suit maintenant le profil exact (interpolé) : on corrige son rythme pour que le temps au tour reste celui d'avant
+  // (l'IA lit le profil 2,5 m derrière / 7,5 m devant, comme avant mais sans paliers)
+  let tOld = 0, tNew = 0;
+  const vR = (A, i) => Math.min(A[mod(i - 1, N)] + A[i], A[(i + 1) % N] + A[(i + 2) % N]) * .5;
+  for (let i = 0; i < N; i++) { tOld += ds / vR(vpC, i); tNew += ds / vR(vp, i); }
+  const pK = clamp(tNew / tOld, .9, 1);
+
   // Côté des stands : vers l'intérieur de la boucle
   let cx = 0, cz = 0; for (let i = 0; i < N; i++) { cx += px[i]; cz += pz[i]; } cx /= N; cz /= N;
   const pitSide = Math.hypot(px[0] + nx[0] * 30 - cx, pz[0] + nz[0] * 30 - cz) < Math.hypot(px[0] - nx[0] * 30 - cx, pz[0] - nz[0] * 30 - cz) ? 1 : -1;
@@ -990,7 +1018,7 @@ function buildTrack(def) {
   let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
   for (let i = 0; i < N; i++) { minX = Math.min(minX, px[i]); maxX = Math.max(maxX, px[i]); minZ = Math.min(minZ, pz[i]); maxZ = Math.max(maxZ, pz[i]); }
 
-  return { def, info, id: def.id, L, N, ds, w, hw, px, pz, py, tx, tz, nx, nz, k, k40, vp, T0, line, wallP, wallN, pitSide, pitIn, pitOut, pitLen, pitOff, box0, cams, minX, maxX, minZ, maxZ };
+  return { def, info, id: def.id, L, N, ds, w, hw, px, pz, py, tx, tz, nx, nz, k, k40, vp, T0, pK, Rv, line, wallP, wallN, pitSide, pitIn, pitOut, pitLen, pitOff, box0, cams, minX, maxX, minZ, maxZ };
 }
 
 // Position monde à partir de (s, d) avec interpolation
@@ -1007,11 +1035,27 @@ function arcF(T, i, d1, d2) {
 }
 function trackPoint(T, s, d, out) {
   const f = mod(s, T.L) / T.ds, i = Math.floor(f) % T.N, j = (i + 1) % T.N, u = f - Math.floor(f);
-  const nxv = T.nx[i] + (T.nx[j] - T.nx[i]) * u, nzv = T.nz[i] + (T.nz[j] - T.nz[i]) * u;
-  out.x = T.px[i] + (T.px[j] - T.px[i]) * u + nxv * d;
-  out.z = T.pz[i] + (T.pz[j] - T.pz[i]) * u + nzv * d;
+  // B-spline cubique (C2) sur des points de contrôle calculés une fois : position, direction ET courbure continues.
+  // La voiture avance exactement dans la direction de son cap, sans les cassures tous les 5 m des segments droits
+  // (la carrosserie ne pivote plus en dents de scie dans les virages). Écart à l'axe d'origine : quelques décimètres au plus.
+  // (cache lié aux points de CETTE piste : une copie affinée, refineTrack, a ses propres points et son propre N)
+  if (!T.bcx || T.bcP !== T.px) {
+    const N = T.N; let cx = Float64Array.from(T.px), cz = Float64Array.from(T.pz);
+    for (let it = 0; it < 40; it++) { const ax = new Float64Array(N), az = new Float64Array(N); for (let q = 0; q < N; q++) { ax[q] = 1.5 * T.px[q] - .25 * (cx[mod(q - 1, N)] + cx[(q + 1) % N]); az[q] = 1.5 * T.pz[q] - .25 * (cz[mod(q - 1, N)] + cz[(q + 1) % N]); } cx = ax; cz = az; }
+    // à mi-chemin entre la courbe interpolante (passe par les points) et l'approchante (la plus lisse)
+    T.bcx = new Float32Array(N); T.bcz = new Float32Array(N);
+    for (let q = 0; q < N; q++) { T.bcx[q] = (T.px[q] + cx[q]) * .5; T.bcz[q] = (T.pz[q] + cz[q]) * .5; }
+    T.bcP = T.px;
+  }
+  const X = T.bcx, Z = T.bcz, a = mod(i - 1, T.N), b = (j + 1) % T.N, v = 1 - u, u2 = u * u, u3 = u2 * u;
+  const b0 = v * v * v / 6, b1 = (3 * u3 - 6 * u2 + 4) / 6, b2 = (-3 * u3 + 3 * u2 + 3 * u + 1) / 6, b3 = u3 / 6;
+  const d0 = -v * v / 2, d1 = (3 * u2 - 4 * u) / 2, d2 = (-3 * u2 + 2 * u + 1) / 2, d3 = u2 / 2;
+  let dx = d0 * X[a] + d1 * X[i] + d2 * X[j] + d3 * X[b], dz = d0 * Z[a] + d1 * Z[i] + d2 * Z[j] + d3 * Z[b];
+  const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  out.x = b0 * X[a] + b1 * X[i] + b2 * X[j] + b3 * X[b] - dz * d;
+  out.z = b0 * Z[a] + b1 * Z[i] + b2 * Z[j] + b3 * Z[b] + dx * d;
   out.y = T.py[i] + (T.py[j] - T.py[i]) * u;
-  out.h = Math.atan2(T.tx[i] + (T.tx[j] - T.tx[i]) * u, T.tz[i] + (T.tz[j] - T.tz[i]) * u);
+  out.h = Math.atan2(dx, dz);
   out.i = i;
   return out;
 }
@@ -1489,6 +1533,7 @@ class Race {
     c.x = p.x; c.z = p.z; c.y = p.y; c.ti = p.i;
     // cap = direction réelle du déplacement : tangente de la courbe lisse + lacet du changement de ligne
     c.h = p.h - Math.atan2(c.latV ?? c.dVel ?? 0, Math.max(c.v, 6));
+    c.hp = p.h; c.hpH = c.h; // l'affichage ne lisse que l'écart à ce cap (pas de retard dans les virages)
     if (this.q && c.gOff > 0 && c.qBox != null) this.gBoxPlace(c);
   }
   // garage (qualifs) : repère du garage de l'équipe (centre à pitOff + 9, 17 m de large, 9 m de profondeur)
@@ -1661,7 +1706,10 @@ class Race {
   aiStep(c, dt, act, n) {
     const T = this.T, L = T.L, dAt0 = c.d;  // position latérale au début du pas (stands compris)
     const s = mod(c.dist, L), idx = Math.floor(s / T.ds) % T.N;
-    let vt = Math.min(T.vp[idx], T.vp[(idx + 2) % T.N]) * c.pace;
+    // vitesse cible lue en continu sur le profil (interpolée, 7,5 m d'anticipation comme avant) : pas de paliers ni d'à-coups
+    const vpAt = x => { const f = mod(x, L) / T.ds, q = Math.floor(f) % T.N; return T.vp[q] + (T.vp[(q + 1) % T.N] - T.vp[q]) * (f - Math.floor(f)); };
+    const vpS = Math.min(vpAt(s - 2.5), vpAt(s + 7.5));
+    let vt = vpS * c.pace * (T.pK || 1);
     if (c.fin) vt *= .72;
     if (this.t < c.react) vt = 0;
     const FL = this.flagLimit(c, idx); if (FL) vt = Math.min(vt, FL.v);
@@ -1770,9 +1818,25 @@ class Race {
     // voiture juste devant sur la même ligne : on cale sa vitesse en douceur (évite les à-coups de l'anti-chevauchement)
     if (!c.pit && n > 1) for (let k = 1; k <= Math.min(3, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L) * arcF(T, idx, c.d, a.d); if (gap < 15 && Math.abs(a.d - c.d) < 2.4) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3)); }
     // dynamique longitudinale
-    if (!c.pit && T.vp[idx] > 70) vt *= 1 + (((c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf)) - 1) * .5;
-    if (vt > c.v) { c.v = Math.min(vt, c.v + aAccE(c.v, c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf) * dt * 1.05); c.thr = 1; c.brk = 0; }
-    else { const dec = Math.min(aDec(c.v) * 1.1, (c.v - vt) / dt); c.v = Math.max(0, c.v - dec * dt); c.thr = (vt > c.v - .5) ? .6 : 0; c.brk = dec > 6 ? clamp(dec / 45, 0, 1) : 0; }
+    const pfE = c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf;
+    // bonus électrique en ligne droite : appliqué progressivement (pas de chute de vitesse d'un coup quand le mode change)
+    c.pfS = c.pfS == null ? pfE : c.pfS + (pfE - c.pfS) * Math.min(1, dt * 1.2);
+    if (!c.pit) vt *= 1 + (c.pfS - 1) * .5 * clamp((vpS - 66) / 8, 0, 1);
+    const v0 = c.v; let decL = 0;
+    if (vt > c.v) c.v = Math.min(vt, c.v + aAccE(c.v, pfE) * dt * 1.05);
+    else { const dec = decL = Math.min(aDec(c.v) * 1.1, (c.v - vt) / dt); c.v = Math.max(0, c.v - dec * dt); }
+    // pédales déduites de l'accélération réellement appliquée, filtrées et limitées en vitesse :
+    // gaz / lever de pied / frein progressifs, comme un vrai pilote (son moteur et rapports sans à-coups)
+    { const aN = dt > 0 ? (c.v - v0) / dt : 0; c.aF = c.aF == null ? aN : c.aF + (aN - c.aF) * Math.min(1, dt * 8);
+      if (c.aF < -4) c.brkOn = true; else if (c.aF > -1.5) c.brkOn = false;
+      const aM = Math.max(1, aAccE(c.v, pfE));
+      const thrT = c.brkOn ? 0 : c.aF < -.6 ? .3 : (vpS > 80 || c.aF > .3 * aM) ? 1 : clamp(.6 + .4 * c.aF / (.3 * aM), .6, 1);
+      const brkT = c.brkOn ? clamp(-c.aF / aDec(c.v), .1, 1) : 0;
+      c.thr = (c.thr || 0) + clamp(thrT - (c.thr || 0), -6 * dt, 6 * dt);
+      c.brk = (c.brk || 0) + clamp(brkT - (c.brk || 0), -8 * dt, 8 * dt); if (c.brk < .02) c.brk = 0;
+      // pédales « logiques » pour le bilan de la batterie : déploiement en accélération franche, récupération calculée
+      // sur la décélération réelle comme avant (bilan proche de l'ancien, même sur les circuits rapides : Monza, Spa)
+      c.thrL = c.brkOn ? 0 : c.aF > .8 ? 1 : .6; c.brkL = decL > 6 ? clamp(decL / 45, 0, 1) : 0; }
     c.dist += c.v * dt;
     // anti-chevauchement
     if (!c.pit && n > 1) {
@@ -1780,10 +1844,11 @@ class Race {
         const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue;
         const gap = mod(a.s - (c.s + c.v * dt), L); if (gap > 14) break;
         // écart mesuré sur l'axe de la piste → converti en vrai écart à l'endroit où roulent les voitures (corde ou extérieur)
-        const need = 5.9 / arcF(T, idx, c.d, a.d);
-        if (gap < need && Math.abs(a.d - c.d) < 2.15) { c.dist -= (need - gap); c.sbv = Math.min(2, (c.sbv || 0) + (need - gap)); c.v = Math.min(c.v, a.v); }
-        // le recalage affiché ne doit jamais faire entrer la voiture dans celle de devant
-        if (c.sbv && Math.abs(a.d - c.d) < 2.15) c.sbv = Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - need));
+        const need = 5.9 / Math.max(.8, arcF(T, idx, c.d, a.d));
+        // même seuil latéral que l'écartement côte à côte (2 m) ; correction limitée par image (pas de saut en arrière)
+        if (gap < need && Math.abs(a.d - c.d) < 2) { const corr = Math.min(need - gap, (Math.max(0, c.v - a.v) + 5) * dt); c.dist -= corr; c.sbv = Math.min(2, (c.sbv || 0) + corr); c.v = Math.min(c.v, a.v); }
+        // le recalage affiché ne doit pas faire entrer la voiture dans celle de devant (réduit progressivement)
+        if (c.sbv && Math.abs(a.d - c.d) < 2) c.sbv = Math.max(Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - need)), c.sbv - 6 * dt);
       }
     }
     // recalage affiché progressivement (pas de saut visible)
@@ -1812,7 +1877,7 @@ class Race {
         const sg = Math.sign(dd) || (c.ix > o.ix ? 1 : -1);
         // écart en douceur jusqu'à 2,35 m entre les axes, jamais moins de 2,05 m (les voitures ne se touchent pas)
         c.d += sg * Math.min(2.35 - Math.abs(dd), 3.5 * dt);
-        if (Math.abs(c.d - o.d) < 2.05) c.d = o.d + sg * 2.05;
+        { const ad = Math.abs(c.d - o.d); if (ad < 2.05) c.d = o.d + sg * Math.max(1.9, ad + Math.min(2.05 - ad, 9 * dt)); } // écartement rapide mais sans saut
         c.d = clamp(c.d, -T.hw - 1, T.hw + 1);
         if (Math.sign(c.dVel) === -sg) c.dVel *= Math.exp(-dt * 10);
         c.ovT = Math.min(c.ovT, .2);
@@ -1858,8 +1923,23 @@ class Race {
     let st = inp.steer, thr = inp.thr, brk = inp.brk;
     const maxSt = .5 / (1 + c.v / 14) + .015;
     if (this.assist >= 1) {
-      const vAllow = Math.min(T.vp[(i + 1) % T.N], T.vp[(i + 3) % T.N], T.vp[(i + 5) % T.N]) * Math.sqrt(g) * (this.assist >= 2 ? .97 : .99);
-      if (c.v > vAllow + .4) { brk = Math.max(brk, clamp((c.v - vAllow) / 4, .25, 1)); thr = 0; }
+      const mg = this.assist >= 2 ? .97 : .99, RV = T.Rv, v = c.v, gg = Math.min(1, g * 1.05);
+      const capAt = q => { const R = RV ? RV[q] : 1 / Math.max(Math.abs(T.k[q]), 1e-5), gr = g * R / 147.8; return gr >= .985 ? 1e9 : Math.sqrt(g * 17.66 * R / (1 - gr)) * mg; };
+      let need = 0, capH = 1e9;
+      const Z = Math.min(80, Math.ceil((v * v / (2 * 22 * Math.max(.35, g)) + 30) / T.ds));
+      for (let z = 0; z <= Z; z++) {
+        const q = (i + z) % T.N, cap = capAt(q), dq = z * T.ds - al;
+        if (dq < 10) { capH = Math.min(capH, cap); continue; }
+        if (cap >= v) continue;
+        need = Math.max(need, (v * v - cap * cap) / (2 * dq) / (aDec((v + cap) / 2) * gg * .9));
+      }
+      // dans le virage : on lève le pied à l'approche de la limite, frein doux seulement si on la dépasse vraiment
+      const over = v - capH;
+      if (over > -1.5) thr = Math.min(thr, clamp(-over / 1.5, 0, 1));
+      // avant le virage : freinage progressif quand la décélération nécessaire approche le maximum (avec hystérésis)
+      c.abk = need > .88 || (c.abk && need > .5);
+      const want = Math.max(over > .8 ? clamp((over - .8) / 3, .1, 1) : 0, c.abk ? clamp(need * .93, .15, 1) : 0);
+      if (want > 0) { brk = Math.max(brk, want); thr = 0; }
     }
     if (this.assist >= 2) {
       // contrôleur de Stanley : anticipation de la courbure + correction de cap et d'écart à la trajectoire
@@ -2045,8 +2125,9 @@ class Race {
   // ERS : déploiement en accélération, récupération au freinage et en mode recharge
   ersStep(c, dt) {
     if (!c.manual) this.ersAI(c, dt);
-    const E = ERS[c.ers] || ERS.normal, dep = c.thr > .8 && c.v > 28;
-    let d = c.brk > .1 ? 10 : dep ? (c.ers === 'harvest' ? 1.4 : -E.use * (c.mode === 'push' && c.ers === 'normal' ? 1.3 : 1)) : c.thr < .2 ? 2.2 : .4;
+    const tL = !c.manual && c.thrL != null ? c.thrL : c.thr, bL = !c.manual && c.brkL != null ? c.brkL : c.brk;
+    const E = ERS[c.ers] || ERS.normal, dep = tL > .8 && c.v > 28;
+    let d = bL > .1 ? 10 : dep ? (c.ers === 'harvest' ? 1.4 : -E.use * (c.mode === 'push' && c.ers === 'normal' ? 1.3 : 1)) : tL < .2 ? 2.2 : .4;
     c.bat = clamp(c.bat + d * dt, 0, 100);
     if (c.ers === 'ovt') { c.ovtT -= dt; if (c.ovtT <= 0 || c.bat <= 0) c.ers = 'normal'; }
     // overtake disponible à moins d'une seconde de la voiture de devant (règle 2026)
@@ -3098,11 +3179,22 @@ class World {
     this.time += dt; World.crowdT.value = this.time;
     if (this.balloons) for (const b of this.balloons) b.g.position.set(b.x + Math.sin(this.time * .01 * b.sp + b.ph) * 60, b.y + Math.sin(this.time * .05 + b.ph) * 4, b.z + Math.cos(this.time * .008 * b.sp + b.ph) * 60);
     const blink = Math.floor(this.time * 4) % 2 === 0;
+    // temps de course écoulé pendant cette image (vitesse x2/x4/x8 en mode manager) : le lissage des voitures suit la course
+    const sdt = dt * (Game.role === 'pilot' || Game.remote || Game.cine || (r.rc && r.rc.sc && r.rc.sc.manual) ? 1 : Math.max(1, Game.speed || 1));
     for (const [c, m] of this.cars) {
       const yPrev = m.g.rotation.y;
       m.g.position.set(c.x, c.y, c.z);
-      // cap lissé (voitures de l'ordinateur) : supprime les petites saccades de direction
-      if (!c.manual && m.hs !== undefined && Math.abs(c.h - m.hs) < .6) m.hs += (((c.h - m.hs + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * (1 - Math.exp(-dt * 12)); else m.hs = c.h;
+      // cap lissé (voitures de l'ordinateur) : supprime les petites saccades de direction (écart mesuré modulo 2π)
+      // voiture placée sur la piste par l'ordinateur : le cap de la piste est exact, seul l'angle de changement de ligne est lissé
+      if (!c.manual && c.hpH === c.h && c.hp != null) {
+        const off = wrapA(c.h - c.hp);
+        m.ho = m.ho === undefined || m.hs === undefined || Math.abs(off - m.ho) > .6 ? off : m.ho + (off - m.ho) * (1 - Math.exp(-sdt * 12));
+        m.hs = wrapA(c.hp + m.ho);
+      } else {
+        const dH = m.hs === undefined ? 9 : wrapA(c.h - m.hs);
+        if (!c.manual && Math.abs(dH) < .6) m.hs = wrapA(m.hs + dH * (1 - Math.exp(-sdt * 12))); else m.hs = c.h;
+        m.ho = undefined;
+      }
       m.g.rotation.y = m.hs;
       // sur un vibreur : la voiture monte, penche du côté du vibreur et vibre
       let lift = 0, roll = 0; c.kerb = 0;
@@ -5090,10 +5182,11 @@ const Drive = {
     const rw = g => kmh * 1000 / R[g], idle = sc ? 850 : 4200, red = sc ? 6900 : 12600, up = sc ? 6200 : 11900;
     let g = c.gear | 0; if (g < 1 || g > top) g = 1;
     c._st = (c._st || 0) + dt;
+    c._bT = brk > .1 ? .45 : Math.max(0, (c._bT || 0) - dt); // freinage récent
     const lim = !sc && !!c.pit && !c.pit.garage && kmh > 15 && kmh < 95;
     if (kmh < 3) g = 1;
     else if (lim) g = kmh > 62 ? 3 : 2;
-    else if (g < top && c._st > .1 && rw(g) > (thr > .7 ? up : thr > .25 ? up - 1200 : red - 300)) { g++; c._st = 0; }
+    else if (g < top && c._st > .1 && rw(g) > (thr > .7 ? up : thr > .25 ? up - 1200 : red - 300) && (!(c._bT > 0) || rw(g) > red - 150)) { g++; c._st = 0; }
     else if (g > 1 && c._st > .18 && ((brk > .1 && rw(g - 1) < (sc ? 5000 : 12000)) || rw(g) < (sc ? 1400 : 6500) || (thr > .8 && rw(g) < (sc ? 3000 : 8600) && rw(g - 1) < up - 800))) { g--; c._st = 0; }
     let rpm = rw(g);
     const ts = thrStop != null && kmh < 3 ? thrStop : thr, launch = clamp(1 - kmh / (sc ? 25 : 45), 0, 1);
@@ -7356,7 +7449,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V1.1.1';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V1.1.2';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -8452,7 +8545,7 @@ function frame(now) {
   else if (!Game.paused) {
     const inp = pilot || scDrv ? Input.read(rdt) : null;
     const simDt = rdt * (pilot || scDrv ? 1 : Game.speed);
-    const steps = Math.min(48, Math.max(1, Math.ceil(simDt / (1 / 60)))), h = simDt / steps;
+    const steps = Math.min(48, Math.max(1, Math.ceil(simDt * 60 - 1e-3))), h = simDt / steps;
     for (let i = 0; i < steps; i++) r.update(h, inp);
     for (const ev of r.ev) { Brain.handle(ev); if (rcm) RCDesk.handle(ev); }
     if (Game.host && Game.duo) Host.fwd(r.ev);
@@ -8500,29 +8593,58 @@ function engineAudio(r, w, dt) {
   const spd = near ? 1 : Math.max(1, Game.speed || 1), P = cam.position;
   // Doppler : vitesse d'approche réelle (corrigée de l'accélération x2/x4/x8 : la hauteur du son reste réaliste)
   // (changement de caméra ou de vue = saut de distance : pas d'effet Doppler sur cette image, sinon « couac » de hauteur)
-  const cut = ty + ':' + (ty === 'tv' && w.tv ? w.tv.cam : '');
-  const dop = (k, x, d) => {
-    const o = w[k], same = o && o.c === x && o.cut === cut, vr = same && dt > 0 ? (d - o.d) / dt / spd : 0;
-    const p = Math.abs(vr) > 130 ? o.p : clamp(343 / (343 + clamp(vr, -120, 120)), .72, 1.4); // saut non physique (image très lente) : on garde la hauteur
-    w[k] = { c: x, d, cut, p }; return p;
+  // vitesse radiale calculée à partir de la vitesse de la voiture (et de la caméra quand elle suit la voiture) :
+  // aucune dépendance à l'image précédente, donc pas de saut de hauteur aux changements de caméra ou de voiture
+  const camV = view ? c : null;
+  // caméra qui se déplace sans être attachée à la voiture (hélicoptère) : sa vitesse vient de ses positions successives,
+  // filtrée ; un changement de plan (saut de position) remet cette vitesse à zéro
+  const cS = w._camS || (w._camS = { x: P.x, z: P.z, vx: 0, vz: 0 });
+  if (dt > 0) { const ux = (P.x - cS.x) / dt / spd, uz = (P.z - cS.z) / dt / spd; if (Math.hypot(ux, uz) > 130) { cS.vx = 0; cS.vz = 0; } else { const kk = Math.min(1, dt / .15); cS.vx += (ux - cS.vx) * kk; cS.vz += (uz - cS.vz) * kk; } }
+  cS.x = P.x; cS.z = P.z;
+  const dop = (x, d) => {
+    if (!(d > .5)) return 1;
+    let vx = Math.sin(x.h || 0) * (x.v || 0), vz = Math.cos(x.h || 0) * (x.v || 0);
+    if (camV) { vx -= Math.sin(camV.h || 0) * (camV.v || 0); vz -= Math.cos(camV.h || 0) * (camV.v || 0); }
+    else { vx -= cS.vx; vz -= cS.vz; }
+    const vr = (vx * (x.x - P.x) + vz * (x.z - P.z)) / d; // > 0 : la voiture s'éloigne
+    return clamp(343 / (343 + clamp(vr, -120, 120)), .72, 1.4);
   };
+  // hauteur glissée sur ~60 ms (changement de caméra : glissando au lieu d'un saut)
+  const glide = (k, x, p) => { const o = w[k]; const q = o && o.c === x ? o.p + (p - o.p) * Math.min(1, dt / .06) : p; w[k] = { c: x, p: q }; return q; };
   const snd = x => {
     const sc = x === rc.sc || x === rc.med;
     if (Game.remote && !(x._dvF >= Drive.fr - 3)) Drive.step(x, dt * spd, sc, true); // tablette miroir : pas de simulation locale
     const off = x.dnf || x.rec || !(x.rpm > 0);
     const brk = x._inf ? x._bi : x.brk || 0, thr = brk > .15 && !x.manual ? 0 : x._inf ? x._ti : x.thr || 0; // l'ordinateur garde 0,6 de gaz en fin de freinage : on l'ignore
-    return { car: x, kind: sc ? 'v8' : 'f1', rpm: off ? 0 : x.rpm, gear: x.gear, thr, brk, v: x.v || 0, lim: x.lim };
+    // course accélérée (x2/x4/x8) : régime filtré et au plus un changement de rapport par quart de seconde réelle
+    let rpm = x.rpm, gear = x.gear;
+    if (spd > 1) { x._agT = (x._agT || 0) + dt; if (x._ag == null || (gear !== x._ag && x._agT > .3)) { x._ag = gear; x._agT = 0; } x._ar = x._ar == null ? rpm : x._ar + (rpm - x._ar) * Math.min(1, dt / .08); gear = x._ag; rpm = x._ar; }
+    else { x._ag = gear; x._ar = rpm; x._agT = 1; }
+    return { car: x, kind: sc ? 'v8' : 'f1', rpm: off ? 0 : rpm, gear, thr, brk, v: x.v || 0, lim: x.lim };
   };
   const A = snd(c);
   if (view) { A.vol = (view === 2 ? 1 : .72) * mix; A.pitch = 1; A.air = view === 2 ? 16000 : 9000; A.low = view === 2 ? 0 : -3; }
-  else { const d = Math.hypot(c.x - P.x, (c.y || 0) - P.y, c.z - P.z); A.vol = clamp(40 / (d + 15), 0, 1) * (ty === 'heli' ? .6 : 1) * mix; A.pitch = dop('_aud', c, d); A.air = clamp(600000 / (d + 35), 1500, 16000); A.low = -6; }
+  else { const d = Math.hypot(c.x - P.x, (c.y || 0) - P.y, c.z - P.z); A.vol = clamp(40 / (d + 15), 0, 1) * (ty === 'heli' ? .6 : 1) * mix; A.pitch = glide('_pA', c, dop(c, d)); A.air = clamp(600000 / (d + 35), 1500, 16000); A.low = -6; }
   if (!near) A.low -= 4;
   let oc = null, bd = 170;
   const cand = x => { if (!x || x === c || x.dnf || x.x === undefined || (x.pit && x.v < 1)) return; const d = Math.hypot(x.x - P.x, x.z - P.z); if (d < bd) { bd = d; oc = x; } };
   for (const [x] of w.cars) cand(x);
   cand(rc.sc);
+  // voiture entendue : on la garde tant qu'une autre n'est pas nettement plus proche (au moins 1,2 s, 40 % plus près),
+  // et le changement se fait en fondu (sortie puis entrée de 0,25 s, en décibels) : plus de sauts de voiture en voiture
+  const VB = w._vb || (w._vb = { car: null, t: 9, f: 0, pend: null });
+  const okB = x => x && x !== c && !x.dnf && x.x !== undefined && !(x.pit && x.v < 1);
+  VB.t += dt;
+  let cur = okB(VB.car) ? VB.car : null, cd = cur ? Math.hypot(cur.x - P.x, cur.z - P.z) : 1e9;
+  if (cur && cd > 200) { cur = null; cd = 1e9; }
+  if (VB.pend && !okB(VB.pend)) VB.pend = null;
+  if (oc && oc !== cur && oc !== VB.pend && (!cur || (bd < cd * .6 && VB.t > 1.2))) VB.pend = oc;
+  if (VB.pend === cur) VB.pend = null;
+  if (VB.pend) { VB.f = cur ? Math.max(0, VB.f - dt / .25) : 0; if (VB.f <= 0) { VB.car = cur = VB.pend; VB.pend = null; VB.t = 0; cd = Math.hypot(cur.x - P.x, cur.z - P.z); } }
+  else VB.f = cur ? Math.min(1, VB.f + dt / .25) : 0;
+  if (!cur) VB.car = null;
   let B = null;
-  if (oc) { B = snd(oc); B.vol = clamp(24 / (bd + 8), 0, .8) * (view ? .5 : .9) * mix; B.pitch = dop('_aud2', oc, bd); B.air = clamp(450000 / (bd + 25), 1200, 14000); B.low = near ? -4 : -9; }
+  if (cur) { B = snd(cur); B.vol = .8 * 40 / (cd + 40) * (VB.f > 0 ? Math.pow(10, (VB.f - 1) * 2) : 0) * (view ? .5 : .9) * mix; B.pitch = glide('_pB', cur, dop(cur, cd)); B.air = clamp(450000 / (cd + 25), 1200, 14000); B.low = near ? -4 : -9; }
   // couches communes, d'après la voiture suivie : vent, grondement, pneus, vibreurs
   const kmh = (c.v || 0) * 3.6, nf = view ? mix * (view === 2 ? 1 : .7) : A.vol * .5, sp = Math.min(1.3, Math.pow(kmh / 300, 1.6));
   const lat = c.latA && c.v > 5 ? c.latA / aLat(c.v) : 0;
