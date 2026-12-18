@@ -1015,7 +1015,9 @@ function trackPoint(T, s, d, out) {
 // Décalage latéral dans la voie des stands (u = distance depuis l'entrée)
 function pitLat(T, u) {
   const r = smooth(0, 90, u) * (1 - smooth(T.pitLen - 95, T.pitLen, u));
-  return T.pitSide * Math.max(T.hw - 2, r * T.pitOff);
+  // raccord arrondi avec le bord de la piste (pas d'angle vif à l'entrée et à la sortie des stands)
+  const a = r * T.pitOff, b = T.hw - 2, w = 2.5, x = (a - b) / w;
+  return T.pitSide * (b + (x > 20 ? a - b : w * Math.log1p(Math.exp(x))));
 }
 // Muret séparant la piste de la voie des stands (distance à l'axe, 0 = pas de muret)
 function pitWallLat(T, u) {
@@ -1657,7 +1659,7 @@ class Race {
     }
   }
   aiStep(c, dt, act, n) {
-    const T = this.T, L = T.L;
+    const T = this.T, L = T.L, dAt0 = c.d;  // position latérale au début du pas (stands compris)
     const s = mod(c.dist, L), idx = Math.floor(s / T.ds) % T.N;
     let vt = Math.min(T.vp[idx], T.vp[(idx + 2) % T.N]) * c.pace;
     if (c.fin) vt *= .72;
@@ -1818,7 +1820,8 @@ class Race {
     }
     c.sbsT = besideAhead && this.phase === 'race' ? (c.sbsT || 0) + dt : Math.max(0, (c.sbsT || 0) - dt * 2);
     // vitesse latérale réellement suivie, lissée : le cap de la voiture suit son vrai mouvement
-    { const lv = dt > 0 ? (c.d - dStart) / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -6, 6) - (c.latV ?? lv)) * Math.min(1, dt * 8); }
+    // (mesurée depuis le début du pas : dans la voie des stands et à leur sortie, la voiture tourne vers là où elle va au lieu de glisser de côté)
+    { const jd = c.d - (c.pit ? dAt0 : dStart), lv = dt > 0 && Math.abs(jd) < 3 ? jd / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -13, 13) - (c.latV ?? lv)) * Math.min(1, dt * (c.pit ? 16 : 8)); }
     this.placeAI(c);
     c.slide = 0;
   }
@@ -7233,7 +7236,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · voix plus naturelles';
+const APP_VER = '18 déc. · sortie des stands sans glisse';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
