@@ -1408,7 +1408,7 @@ class Race {
     const T = this.T, L = T.L, s = mod(e.dist, L), i = Math.floor(s / T.ds) % T.N;
     let vt = T.vp[i] * (med ? .68 : .55);
     if (!med) { const lead = this.order.find(c => !c.dnf && !c.pit && !c.fin); if (lead) { const gap = e.dist - lead.dist; if (gap > 320) vt *= .5; } }
-    e.v += clamp(vt - e.v, -12 * dt, 5 * dt); e.dist += e.v * dt;
+    e.v += clamp(vt - e.v, -12 * dt, 5 * dt); e.dist += e.v * dt; Drive.step(e, dt, true, true);
     const p = trackPoint(T, e.dist, T.line[i] * .4, this.tmp); e.x = p.x; e.z = p.z; e.y = p.y; e.h = p.h; e.ti = p.i;
     const u = mod(s - (L - T.pitIn), L);
     if ((e.leaving || (med && e.dist - e.start > L * .97)) && e.pu > L - 150 && u < 150) e.gone = true;
@@ -1418,7 +1418,7 @@ class Race {
   scInit(e) {
     const T = this.T, p = trackPoint(T, e.dist, 0, this.tmp);
     e.x = p.x; e.z = p.z; e.y = p.y; e.h = p.h; e.ti = p.i; e.d = 0; e.ps = mod(e.dist, T.L); e.rv = 0; e.stF = 0;
-    e.thr = 0; e.brk = 0; e.gear = 3; e.rpm = 4000;
+    e.thr = 0; e.brk = 0; e.gear = 1; e.rpm = 850;
   }
   scDrive(e, dt, inp) {
     const T = this.T, L = T.L;
@@ -1479,8 +1479,7 @@ class Race {
     }
     e.y = T.py[i];
     e.thr = thr; e.brk = brk; e.steer = st;
-    const G = [0, 14, 24, 34, 46, 60, 74, 999]; let gr = 1; while (gr < 7 && e.v > G[gr]) gr++; e.gear = gr;
-    e.rpm = 2500 + 4500 * clamp((e.v - G[gr - 1]) / ((G[gr] - G[gr - 1]) || 10), 0, 1) + thr * 600;
+    Drive.step(e, dt, true);
   }
   placeAI(c) {
     const p = trackPoint(this.T, c.dist + (c.sbv || 0), c.d, this.tmp);
@@ -1534,8 +1533,7 @@ class Race {
       const prev = c.d; c.d += clamp(dT - c.d, -2.5 * dt, 2.5 * dt); c.dVel = (c.d - prev) / Math.max(dt, 1e-3);
       this.placeAI(c);
       for (let q = 0; q < 4; q++) c.temps[q] += ((weave ? 88 : 80) - c.temps[q]) * Math.min(1, dt * .08);
-      const G = [0, 19, 29, 39, 49, 59, 69, 79, 999]; let g = 1; while (g < 8 && c.v > G[g]) g++; c.gear = c.v < .5 ? 1 : g;
-      c.rpm = c.v < .5 ? 5000 : 6000 + 5000 * clamp((c.v - G[g - 1]) / (G[g] - G[g - 1] || 10), 0, 1);
+      Drive.step(c, dt, false, false, c.v < .5 ? 0 : null);
     });
     const me = this.cars.find(c => c.isPlayer && c.manual); if (me) this.playerCollide(me);
     if (this.cars.every(c => c.formDone || c.dnf) || this.fT > T.T0 * 3.5) this.endFormation();
@@ -1544,7 +1542,7 @@ class Race {
   formPlayer(c, a, dt, inp) {
     const T = this.T, L = T.L, slot = c.slot + L;
     // arrêté sur son emplacement : la voiture est bloquée jusqu'au départ (on peut juste faire monter le régime)
-    if (c.formDone) { c.v = 0; c.rv = 0; c.thr = inp.thr || 0; c.brk = 1; c.gear = 1; c.rpm = 5000 + c.thr * 6000; return; }
+    if (c.formDone) { c.v = 0; c.rv = 0; c.thr = inp.thr || 0; c.brk = 1; c.gear = 1; c.rpm = 4200 + c.thr * 6500; return; }
     this.playerStep(c, dt, inp);
     if (c.v > 55) c.v = 55;
     if (a) { const gap = (a.dist - c.dist) - Math.round((a.dist - c.dist) / L) * L; if (gap < 9) { c.v = Math.min(c.v, a.v * .9); if (gap < 6) c.v = Math.min(c.v, a.v * .5); } }
@@ -1553,8 +1551,7 @@ class Race {
     c.formLat = (c.d || 0) - c.d0;
     if (Math.abs(rem) < 4 && Math.abs(c.formLat) < 2.2 && c.v < .6 && !c.rv) { c.formDone = true; c.v = 0; this.ev.push({ k: 'formslot', c }); }
     for (let q = 0; q < 4; q++) c.temps[q] += ((Math.abs(c.steer) > .3 ? 90 : 80) - c.temps[q]) * Math.min(1, dt * .08);
-    const G = [0, 19, 29, 39, 49, 59, 69, 79, 999]; let g = 1; while (g < 8 && c.v > G[g]) g++; c.gear = c.v < .5 ? 1 : g;
-    c.rpm = c.v < .5 ? 5000 + c.thr * 5000 : 6000 + 5000 * clamp((c.v - G[g - 1]) / (G[g] - G[g - 1] || 10), 0, 1);
+    Drive.step(c, dt);
   }
   endFormation() {
     const re = this.restarting;
@@ -1573,7 +1570,7 @@ class Race {
     const T = this.T, L = T.L;
     if (this.phase === 'formation') { this.formStep(dt, inp); return; }
     if (this.phase === 'grid') {
-      if (this.holdGrid) { this.cars.forEach(c => { c.rpm = 8000 + Math.random() * 1500; }); return; } // course à deux : on attend l'autre pilote
+      if (this.holdGrid) { this.cars.forEach(c => { if (!c.dnf) { c.gear = 1; c.thr = 0; c.brk = 0; c.rpm = 4300 + 120 * Math.sin(this.t * 5 + c.gp); } }); return; } // course à deux : on attend l'autre pilote
       this.lightT += dt;
       this.lights = Math.min(5, Math.floor(this.lightT - 0.6));
       if (this.lightT >= this.goAt) {
@@ -1581,8 +1578,8 @@ class Race {
         if (this.restarting) { this.restarting = false; for (const c of this.cars) if (!c.dnf && !c.fin) { c.lapStart = this.t; c.react = this.t + .2 + Math.random() * .35; } this.goT = this.t; this.ev.push({ k: 'go', restart: true }); }
         else { this.t = 0; this.goT = 0; this.ev.push({ k: 'go' }); }
       }
-      this.cars.forEach(c => { c.rpm = 9000 + Math.random() * 1500; });
-      if (inp && this.myDrv) { const c = this.cars.find(x => x.isPlayer); c.rpm = 6000 + inp.thr * 6000; c.thr = inp.thr; }
+      this.cars.forEach(c => { if (c.dnf) return; c.gear = 1; c.brk = 0; const on = this.lights > 0; c.thr = on ? .45 : 0; c.rpm = on ? 9800 + 700 * Math.sin(this.lightT * (2.3 + (c.gp % 5) * .37) + c.gp) : 4300 + 120 * Math.sin(this.lightT * 5 + c.gp); });
+      if (inp && this.myDrv) { const c = this.cars.find(x => x.isPlayer); c.rpm = 4200 + inp.thr * 6500; c.thr = inp.thr; }
       return;
     }
     if (this.done) return;
@@ -1992,10 +1989,8 @@ class Race {
     const tg = [base + 5 + lr + c.brk * 8, base + 5 - lr + c.brk * 8, base + lr * .6 + c.thr * 4, base - lr * .6 + c.thr * 4];
     for (let q = 0; q < 4; q++) c.temps[q] += (tg[q] + (Math.random() - .5) * 3 - c.temps[q]) * Math.min(1, dt * .35);
     this.ersStep(c, dt);
-    const G = [0, 19, 29, 39, 49, 59, 69, 79, 999];
-    let g = 1; while (g < 8 && c.v > G[g]) g++;
-    c.gear = c.v < .5 && this.phase === 'race' && !c.isPlayer ? (c.pit ? 1 : c.gear) : g;
-    c.rpm = c.v < .5 ? (c.pit && c.pit.t > 0 ? 4000 : c.rpm) : 6000 + 6000 * clamp((c.v - G[g - 1]) / (G[g] - G[g - 1] || 10), 0, 1);
+    // rapport et régime (rapports mesurés) ; à l'arrêt : régime de lancement au départ, ralenti au stand
+    Drive.step(c, dt, false, false, c.v < .5 && !c.manual ? (!c.pit && this.phase === 'race' && this.t < (c.react || 0) + .5 ? 1 : 0) : null);
     // tours
     if (c.dist >= 0 && !c.started) { c.started = true; if (this.session === 'quali') { c.lapStart = this.t; c.invalid = false; } }
     const lapsNow = Math.floor(c.dist / L);
@@ -3107,12 +3102,12 @@ class World {
       if (!c.manual && m.hs !== undefined && Math.abs(c.h - m.hs) < .6) m.hs += (((c.h - m.hs + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * (1 - Math.exp(-dt * 12)); else m.hs = c.h;
       m.g.rotation.y = m.hs;
       // sur un vibreur : la voiture monte, penche du côté du vibreur et vibre
-      let lift = 0, roll = 0;
+      let lift = 0, roll = 0; c.kerb = 0;
       const Tf = this.Tf, fi = ((c.ti || 0) * 2) % Tf.N;
       if (Tf && !c.pit && Math.abs(c.d || 0) > Tf.hw - .95 && Math.abs(Tf.k40[fi]) > 1 / 230) {
         const hP = this.kerbH(c.d + .75), hN = this.kerbH(c.d - .75);
         if (hP > 0 || hN > 0) {
-          const sx = Math.sign(Math.cos(c.h) * Tf.nx[fi] - Math.sin(c.h) * Tf.nz[fi]) || 1, vib = Math.min(1, c.v / 25);
+          const sx = Math.sign(Math.cos(c.h) * Tf.nx[fi] - Math.sin(c.h) * Tf.nz[fi]) || 1, vib = Math.min(1, c.v / 25); c.kerb = vib;
           lift = (hP + hN) / 2 + .014 * vib * Math.sin(this.time * 95 + (c.gp || 0));
           roll = sx * Math.atan2(hP - hN, 1.5) + .006 * vib * Math.sin(this.time * 71);
         }
@@ -5065,6 +5060,48 @@ const RainFX = {
 };
 
 /* =====================================================================
+   BOÎTE DE VITESSES ET RÉGIME (tableau de bord + son)
+   Rapports mesurés sur une vidéo embarquée F1 2026 : km/h pour 1000 tr/min. Montée vers 11 900 tr/min à fond,
+   rétrogradages au freinage dès que le rapport inférieur passe sous ~12 000 tr/min (au moins 0,18 s entre deux),
+   limiteur des stands en 2e/3e, ralenti ~4200 tr/min, régime de lancement au départ.
+   ===================================================================== */
+const Drive = {
+  R: [0, 5.9, 8.1, 10.7, 13.4, 17.0, 20.5, 23.7, 27.3],
+  RS: [0, 8, 12.5, 17.5, 23, 29, 36, 44], // safety car (V8 de route, 7 rapports)
+  fr: 0,
+  // infer : pédales inconnues (safety car automatique, voitures reçues par le réseau) → déduites de la vitesse
+  // thrStop : pédale prise en compte à l'arrêt (départ : régime de lancement ; arrêt au stand : ralenti)
+  step(c, dt, sc, infer, thrStop) {
+    if (!(dt > 0)) return;
+    if (!infer) c._dvF = this.fr;
+    const v = Math.max(0, c.v || 0), kmh = v * 3.6, R = sc ? this.RS : this.R, top = R.length - 1;
+    let thr = c.thr || 0, brk = c.brk || 0;
+    if (infer) {
+      const a = (v - (c._v ?? v)) / dt; c._a = lerp(c._a || 0, clamp(a, -60, 30), Math.min(1, dt * 8));
+      thr = c._ti = c._a > .4 ? clamp(.45 + c._a / 10, 0, 1) : c._a > -1.5 ? .2 : 0;
+      brk = c._bi = c._a < -4 ? clamp(-c._a / 35, .15, 1) : 0; c._inf = true;
+    } else c._inf = false;
+    c._v = v;
+    // accélération latérale (frottement des pneus en virage)
+    if (c.h != null) { const dh = wrapA(c.h - (c._h ?? c.h)); c._h = c.h; c.latA = lerp(c.latA || 0, Math.min(80, Math.abs(dh / dt) * v), Math.min(1, dt * 6)); }
+    const rw = g => kmh * 1000 / R[g], idle = sc ? 850 : 4200, red = sc ? 6900 : 12600, up = sc ? 6200 : 11900;
+    let g = c.gear | 0; if (g < 1 || g > top) g = 1;
+    c._st = (c._st || 0) + dt;
+    const lim = !sc && !!c.pit && !c.pit.garage && kmh > 15 && kmh < 95;
+    if (kmh < 3) g = 1;
+    else if (lim) g = kmh > 62 ? 3 : 2;
+    else if (g < top && c._st > .1 && rw(g) > (thr > .7 ? up : thr > .25 ? up - 1200 : red - 300)) { g++; c._st = 0; }
+    else if (g > 1 && c._st > .18 && ((brk > .1 && rw(g - 1) < (sc ? 5000 : 12000)) || rw(g) < (sc ? 1400 : 6500) || (thr > .8 && rw(g) < (sc ? 3000 : 8600) && rw(g - 1) < up - 800))) { g--; c._st = 0; }
+    let rpm = rw(g);
+    const ts = thrStop != null && kmh < 3 ? thrStop : thr, launch = clamp(1 - kmh / (sc ? 25 : 45), 0, 1);
+    rpm = Math.max(rpm, idle + (sc ? 2600 : 6500) * ts * launch, idle);
+    if (!sc && c.slide > .05 && thr > .5 && g < 5) rpm += c.slide * 1500; // patinage
+    c.gear = g; c.rpm = Math.min(rpm, red); c.lim = lim ? 1 : 0;
+    if (!sc && c.pit && c.pit.garage && kmh < 1) c.rpm = 0; // au garage : moteur coupé
+  },
+};
+
+/* =====================================================================
    SON : bips radio, grésillement, moteur (Web Audio)
    ===================================================================== */
 const Sfx = {
@@ -5093,84 +5130,164 @@ const Sfx = {
   ducked: false,
   duck(on) { this.ducked = on; },
   hiss(on) { if (this.nGain) this.nGain.gain.setTargetAtTime(on ? .018 : 0, this.ctx.currentTime, .05); },
-  // Moteur V6 turbo hybride synthétisé : harmoniques du vilebrequin, « grain » de combustion (bruit modulé
-  // à la fréquence d'allumage), sifflement du turbo, coupure au passage des rapports, pétarades au lever de pied.
-  // Deux voix : la voiture suivie + la voiture la plus proche (effet Doppler quand elle passe).
+  // Moteur V6 turbo hybride 2026, réglé sur une vidéo embarquée (spectre, régime et niveaux mesurés ; aucun son copié).
+  // Chaque harmonique du cycle moteur (régime/120) est synthétisée au niveau mesuré dans 4 états : plein gaz, gaz partiel,
+  // lever de pied, freinage. On passe de l'un à l'autre selon les pédales de la voiture. S'y ajoutent le grain de combustion
+  // (bruit 1,5-4 kHz battant à la fréquence d'allumage), le sifflement de transmission (6,3 Hz par km/h), le creux bref des
+  // montées de rapport, le coup de gaz des rétrogradages et le limiteur des stands. Couches communes : vent, grondement,
+  // pneus (frottement, crissement), vibreurs, pluie. Deux voix moteur : la voiture suivie + la voiture la plus proche.
   noiseBuf() { if (this._nb) return this._nb; const ctx = this.ctx, b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return this._nb = b; },
-  voice(dest) {
-    const ctx = this.ctx, out = ctx.createGain(); out.gain.value = 0; out.connect(dest);
-    const shaper = ctx.createWaveShaper(), curve = new Float32Array(2048);
-    for (let i = 0; i < 2048; i++) { const x = i / 1024 - 1; curve[i] = Math.tanh(x * 3.2) * .9 + x * .1; }
-    shaper.curve = curve; shaper.oversample = '2x';
-    const pre = ctx.createGain(); pre.gain.value = .45;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200; lp.Q.value = .9;
-    const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 650; body.Q.value = 1.4; body.gain.value = 5;
-    const hiss = ctx.createBiquadFilter(); hiss.type = 'highshelf'; hiss.frequency.value = 3500; hiss.gain.value = -6;
-    const shift = ctx.createGain(); shift.gain.value = 1;
-    pre.connect(shaper).connect(lp).connect(body).connect(hiss).connect(shift).connect(out);
-    const osc = (type, g) => { const o = ctx.createOscillator(), gg = ctx.createGain(); o.type = type; gg.gain.value = g; o.connect(gg).connect(pre); o.start(); return o; };
-    // ordres moteur d'un V6 : allumage (×3 du régime), demi-ordre, harmoniques
-    const o = [osc('sawtooth', .55), osc('sawtooth', .3), osc('square', .18), osc('triangle', .25), osc('sawtooth', .12)];
-    // grain de combustion : bruit filtré dont l'amplitude bat à la fréquence d'allumage
-    const nz = ctx.createBufferSource(); nz.buffer = this.noiseBuf(); nz.loop = true;
-    const nbp = ctx.createBiquadFilter(); nbp.type = 'bandpass'; nbp.Q.value = 1.2;
-    const am = ctx.createGain(); am.gain.value = .0;
-    const lfo = ctx.createOscillator(); lfo.type = 'sine'; const lfoG = ctx.createGain(); lfoG.gain.value = .5; lfo.connect(lfoG).connect(am.gain); lfo.start();
-    const rasp = ctx.createGain(); rasp.gain.value = .5;
-    nz.connect(nbp).connect(am).connect(rasp).connect(shift); nz.start();
-    // turbo + MGU-H
-    const tb = ctx.createOscillator(), tg = ctx.createGain(); tb.type = 'sine'; tg.gain.value = 0; tb.connect(tg).connect(out); tb.start();
-    // pétarades au lever de pied
-    const pop = ctx.createGain(); pop.gain.value = 0; const pbp = ctx.createBiquadFilter(); pbp.type = 'bandpass'; pbp.frequency.value = 900; pbp.Q.value = .8;
-    const pn = ctx.createBufferSource(); pn.buffer = this.noiseBuf(); pn.loop = true; pn.loopStart = .5; pn.connect(pbp).connect(pop).connect(out); pn.start();
-    return { out, o, lfo, nbp, am, lp, tb, tg, shift, pop, nz, pn, gear: 0, rpm: 0, popT: 0 };
+  ST: ['full', 'part', 'lift', 'brake'],
+  // niveaux (dB) des harmoniques 1 à 12 du cycle, par rapport à l'harmonique 3 (régime/40, la plus forte)
+  HT: {
+    f1: {
+      full: [-12.5, -9, 0, -8.5, -18.5, -18, -22.5, -25, -15.5, -28.5, -31.5, -25],
+      part: [-30, -17.8, 0, -11, -20.5, -8.8, -35, -38, -24, -33, -34.7, -35],
+      lift: [-2.7, 1.6, 0, 1.2, -9.9, -6.5, -20.3, -20, -4.8, -21.6, -22.6, -18.1],
+      brake: [-10.5, -4.3, 0, -3.9, -10.2, -8.7, -25.3, -23.6, -19.6, -25.4, -26.7, -25.2],
+    },
+    // safety car : V8 de route (allumage = harmonique 8, ronronnement à l'harmonique 4)
+    v8: {
+      full: [-14, -8, -12, -3, -14, -9, -12, 0, -15, -12, -16, -6],
+      part: [-16, -9, -14, -4, -16, -11, -14, 0, -18, -15, -19, -10],
+      lift: [-6, 0, -7, 1, -11, -7, -12, 0, -15, -13, -17, -11],
+      brake: [-7, -1, -8, 0, -12, -8, -13, 0, -16, -14, -18, -12],
+    },
   },
-  setVoice(e, rpm, thr, vol, pitch, gear) {
-    const ctx = this.ctx, t = ctx.currentTime;
-    const f = Math.max(25, rpm / 60 * 3 * pitch);
-    const mul = [1, .5, 1.5, 2, 3];
-    e.o.forEach((o, k) => o.frequency.setTargetAtTime(f * mul[k] * (k === 3 ? 1.003 : 1), t, .015));
-    e.lfo.frequency.setTargetAtTime(f, t, .015);
-    e.nbp.frequency.setTargetAtTime(Math.min(6000, f * 3.2), t, .03);
-    e.am.gain.setTargetAtTime(.25 + thr * .35, t, .05);
-    e.lp.frequency.setTargetAtTime(900 + thr * 3200 + rpm * .08, t, .04);
-    e.tb.frequency.setTargetAtTime((2600 + rpm * .55) * pitch, t, .08); e.tg.gain.setTargetAtTime(vol * (.002 + thr * .007) * clamp((rpm - 7000) / 5000, 0, 1), t, .1);
-    // passage de rapport : coupure franche de ~45 ms (montée) ou coup de gaz (rétrogradage)
-    if (gear && e.gear && gear !== e.gear) {
-      const up = gear > e.gear;
-      e.shift.gain.cancelScheduledValues(t); e.shift.gain.setValueAtTime(up ? .25 : 1.3, t); e.shift.gain.linearRampToValueAtTime(1, t + (up ? .06 : .1));
-      if (!up && Math.random() < .7) this.popBurst(e, vol);
+  // ordres d'allumage plus hauts (F1 : harmoniques 18, 24, 36 = 3, 4, 6 fois l'allumage ; V8 : 16, 24, 32)
+  HA: {
+    f1: { n: [18, 24, 36], full: [-13, -17, -25], part: [-27, -26, -30], lift: [-8, -10, -18], brake: [-22, -21, -24] },
+    v8: { n: [16, 24, 32], full: [-12, -18, -26], part: [-15, -21, -28], lift: [-16, -22, -30], brake: [-17, -23, -30] },
+  },
+  FILL: 9,                 // autres harmoniques hautes : sous l'enveloppe des ordres d'allumage
+  LVL: [1, .75, .28, .25], // couche « moteur » : plein gaz, partiel, lever de pied (-11 dB), freinage (-12 dB)
+  VOL: .05, RASP: 2, ROAR: 5, WHINE: .05, WIND: .4, ROAD: 6, TYRE: .5, SQUEAL: 2.2, KERB: .55,
+  waves(kind) {
+    if (this._wc !== this.ctx) { this._w = {}; this._wc = this.ctx; }
+    if (this._w[kind]) return this._w[kind];
+    const N = 48, out = {}, H = this.HA[kind]; let seed = 12345;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const ph = [0]; for (let n = 1; n <= N; n++) ph.push(rnd() * Math.PI * 2);
+    for (const st of this.ST) {
+      const h = this.HT[kind][st], a = H[st], db = [0];
+      for (let n = 1; n <= 12; n++) db.push(h[n - 1]);
+      const anc = [[12, h[11]], [H.n[0], a[0]], [H.n[1], a[1]], [H.n[2], a[2]], [N, a[2] - 10]];
+      for (let n = 13; n <= N; n++) {
+        let k = 0; while (k < anc.length - 2 && n > anc[k + 1][0]) k++;
+        const [n0, d0] = anc[k], [n1, d1] = anc[k + 1], at = anc.some(q => q[0] === n && n !== N);
+        db.push(d0 + (d1 - d0) * (n - n0) / (n1 - n0) - (at ? 0 : this.FILL));
+      }
+      const re = new Float32Array(N + 1), im = new Float32Array(N + 1); let pw = 0;
+      for (let n = 1; n <= N; n++) { const A = Math.pow(10, db[n] / 20); re[n] = A * Math.cos(ph[n]); im[n] = A * Math.sin(ph[n]); pw += A * A / 2; }
+      // le navigateur ramène chaque onde à un maximum de 1 : on calcule ce maximum pour régler le niveau exact
+      let pk = 0;
+      for (let i = 0; i < 1024; i++) { const x = i / 1024 * 2 * Math.PI; let v = 0; for (let n = 1; n <= N; n++) v += re[n] * Math.cos(n * x) + im[n] * Math.sin(n * x); pk = Math.max(pk, Math.abs(v)); }
+      out[st] = { w: this.ctx.createPeriodicWave(re, im), k: pk / Math.sqrt(pw) };
     }
-    e.gear = gear;
-    // pétarades à la décélération à haut régime
-    if (thr < .1 && rpm > 8500 && Math.random() < .08) this.popBurst(e, vol * .6);
-    e.out.gain.setTargetAtTime(vol * (this.ducked ? .12 : 1) * (.045 + thr * .075), t, .06);
+    return this._w[kind] = out;
   },
-  popBurst(e, vol) {
-    const t = this.ctx.currentTime, g = e.pop.gain;
-    for (let k = 0; k < 3; k++) { const s = t + k * (.03 + Math.random() * .04); g.setValueAtTime(vol * (this.ducked ? .1 : .5) * Math.random(), s); g.setTargetAtTime(0, s + .005, .012); }
+  voice(dest) {
+    const ctx = this.ctx, E = this.eng;
+    const out = ctx.createGain(); out.gain.value = 0;
+    const ls = ctx.createBiquadFilter(); ls.type = 'lowshelf'; ls.frequency.value = 220; ls.gain.value = 0;
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 16000; air.Q.value = .5;
+    // résonance mesurée 1,6-2,5 kHz (échappement / caisse)
+    const res = ctx.createBiquadFilter(); res.type = 'peaking'; res.frequency.value = 2050; res.Q.value = .8; res.gain.value = 4;
+    const shift = ctx.createGain(); shift.gain.value = 1;
+    shift.connect(res).connect(air).connect(ls).connect(out).connect(dest);
+    const W = this.waves('f1'), osc = [], wg = [];
+    for (const st of this.ST) { const o = ctx.createOscillator(); o.setPeriodicWave(W[st].w); const g = ctx.createGain(); g.gain.value = 0; o.connect(g).connect(shift); o.start(); E.srcs.push(o); osc.push(o); wg.push(g); }
+    const filt = (type, f) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = .7; return b; };
+    // grain de combustion : bruit 1,3-4,5 kHz dont l'amplitude bat à la fréquence d'allumage
+    const am = ctx.createGain(); am.gain.value = .5; const rasp = ctx.createGain(); rasp.gain.value = 0; rasp.connect(shift);
+    const ra = ctx.createGain(); ra.gain.value = this.RASP; E.nz.connect(filt('highpass', 1300)).connect(filt('lowpass', 4500)).connect(ra).connect(am).connect(rasp);
+    // souffle de combustion 140-360 Hz (non modulé) : la part « non tonale » mesurée (~40 % à plein gaz)
+    const rg = ctx.createGain(); rg.gain.value = this.ROAR; E.nz.connect(filt('highpass', 140)).connect(filt('lowpass', 360)).connect(rg).connect(rasp);
+    const fire = ctx.createOscillator(); fire.type = 'sine'; const fd = ctx.createGain(); fd.gain.value = .45; fire.connect(fd).connect(am.gain); fire.start(); E.srcs.push(fire);
+    // sifflement de transmission (pignons) : suit la vitesse de la voiture, pas le régime
+    const wh = ctx.createOscillator(); wh.type = 'sine'; const whg = ctx.createGain(); whg.gain.value = 0; wh.connect(whg).connect(air); wh.start(); E.srcs.push(wh);
+    // pétarades au rétrogradage
+    const pbp = ctx.createBiquadFilter(); pbp.type = 'bandpass'; pbp.frequency.value = 800; pbp.Q.value = .9;
+    const pop = ctx.createGain(); pop.gain.value = 0; E.nz.connect(pbp).connect(pop).connect(air);
+    // limiteur des stands : coupures rapides (oscillateur carré commun aux deux voix)
+    const lim = ctx.createGain(); lim.gain.value = 0; E.limO.connect(lim).connect(shift.gain);
+    return { out, ls, air, shift, osc, wg, rasp, fire, wh, whg, pop, lim, kind: 'f1', car: null, gear: 0, thr: 0, brk: 0, ov: 0, bl: 0 };
+  },
+  // s = { car, kind, rpm, gear, thr, brk, v (m/s), lim, vol, pitch (Doppler), air (Hz), low (dB) }
+  setVoice(e, s, t, dt) {
+    if (!s || !(s.vol > .001) || !(s.rpm > 500)) { e.out.gain.setTargetAtTime(0, t, .08); e.car = null; return; }
+    const W = this.waves(s.kind);
+    if (s.kind !== e.kind) { this.ST.forEach((k, i) => e.osc[i].setPeriodicWave(W[k].w)); e.kind = s.kind; }
+    const fresh = e.car !== s.car; e.car = s.car;
+    // pédales lissées (les voitures de l'ordinateur passent de 0 à 1 d'un coup)
+    const kT = fresh ? 1 : 1 - Math.exp(-dt / .05);
+    e.thr += ((s.thr || 0) - e.thr) * kT; e.brk += ((s.brk || 0) - e.brk) * kT;
+    // passages de rapport (mesurés : montée sans coupure, creux de 3,5 à 6,5 dB pendant 10-20 ms, retour en ~100 ms ;
+    // rétrogradage : le régime remonte de 1000-3000 tr/min en ~50 ms, coup de gaz)
+    if (!fresh && s.gear && e.gear && s.gear !== e.gear) {
+      const g = e.shift.gain; g.cancelScheduledValues(t); g.setValueAtTime(1, t);
+      if (s.gear > e.gear) { g.linearRampToValueAtTime(.68, t + .012); g.setTargetAtTime(1, t + .022, .03); }
+      else { e.ov = Math.min(1200, e.ov + 450); e.bl = 1; if (e.brk > .2 && Math.random() < .3) this.popBurst(e, t); }
+    }
+    e.gear = s.gear;
+    e.ov *= Math.exp(-dt / .07); e.bl *= Math.exp(-dt / .06);
+    let rpm = s.rpm + e.ov; if (rpm < 5200) rpm += (Math.random() - .5) * 140; // ralenti un peu irrégulier
+    const f0 = rpm / 120 * (s.pitch || 1), tc = .012;
+    for (const o of e.osc) o.frequency.setTargetAtTime(f0, t, tc);
+    e.fire.frequency.setTargetAtTime(f0 * (s.kind === 'v8' ? 8 : 6), t, tc);
+    // charge : plein gaz / partiel / lever de pied / freinage
+    const th = Math.max(e.thr, e.bl * .35), bk = e.brk * (1 - th);
+    const wF = clamp((th - .55) / .35, 0, 1), wP = clamp(th / .55, 0, 1) * (1 - wF), rest = 1 - wF - wP, wB = rest * clamp(bk * 3, 0, 1), wL = rest - wB;
+    const lv = Math.pow(clamp(rpm / 11000, .3, 1.15), 1.4);
+    [wF, wP, wL, wB].forEach((w, i) => e.wg[i].gain.setTargetAtTime(w * this.LVL[i] * W[this.ST[i]].k * lv, t, .025));
+    const load = wF + wP * .7 + wL * .3 + wB * .15;
+    e.rasp.gain.setTargetAtTime(lv * load, t, .03);
+    const kmh = (s.v || 0) * 3.6;
+    if (s.kind === 'f1') { e.wh.frequency.setTargetAtTime(Math.max(20, 6.3 * kmh * (s.pitch || 1)), t, .03); e.whg.gain.setTargetAtTime(this.WHINE * Math.pow(clamp((kmh - 120) / 190, 0, 1), 2) * (.6 + .4 * th), t, .05); }
+    else e.whg.gain.setTargetAtTime(0, t, .05);
+    e.lim.gain.setTargetAtTime(s.lim && th > .2 ? .42 : 0, t, .04);
+    e.air.frequency.setTargetAtTime(s.air || 16000, t, .1);
+    e.ls.gain.setTargetAtTime(s.low || 0, t, .2);
+    e.out.gain.setTargetAtTime(s.vol, t, fresh ? .02 : .05);
+  },
+  popBurst(e, t) {
+    const g = e.pop.gain;
+    for (let k = 0; k < 3; k++) { const s = t + k * (.03 + Math.random() * .04); g.setValueAtTime(.6 * Math.random(), s); g.setTargetAtTime(0, s + .004, .012); }
   },
   engineOn() {
     if (!this.ctx || this.eng) return;
-    const ctx = this.ctx, bus = ctx.createGain(); bus.gain.value = 1;
-    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; bus.connect(comp).connect(ctx.destination);
-    const a = this.voice(bus), b = this.voice(bus);
-    // pneus qui crissent, pluie, vent (souffle de l'air, croît avec la vitesse)
-    const nz = ctx.createBufferSource(); nz.buffer = this.noiseBuf(); nz.loop = true;
-    const sq = ctx.createBiquadFilter(); sq.type = 'bandpass'; sq.frequency.value = 2600; sq.Q.value = 6; const sg = ctx.createGain(); sg.gain.value = 0;
-    const rl = ctx.createBiquadFilter(); rl.type = 'lowpass'; rl.frequency.value = 1400; const rg = ctx.createGain(); rg.gain.value = 0;
-    const wl = ctx.createBiquadFilter(); wl.type = 'bandpass'; wl.frequency.value = 500; wl.Q.value = .5; const wg = ctx.createGain(); wg.gain.value = 0;
-    nz.connect(sq).connect(sg).connect(bus); nz.connect(rl).connect(rg).connect(bus); nz.connect(wl).connect(wg).connect(bus); nz.start();
-    this.eng = { a, b, sg, rg, wg, nz, bus };
+    const ctx = this.ctx, E = this.eng = { srcs: [], t: null };
+    E.master = ctx.createGain(); E.master.gain.value = 0;
+    // garde-fou contre la saturation seulement (la vidéo, elle, est très compressée : on garde les écarts gaz / frein)
+    const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .15;
+    E.bus = ctx.createGain(); E.bus.connect(E.master).connect(lim).connect(ctx.destination); E.lim = lim;
+    E.nz = ctx.createBufferSource(); E.nz.buffer = this.noiseBuf(); E.nz.loop = true; E.nz.start(); E.srcs.push(E.nz);
+    E.limO = ctx.createOscillator(); E.limO.type = 'square'; E.limO.frequency.value = 13; E.limO.start(); E.srcs.push(E.limO);
+    E.a = this.voice(E.bus); E.b = this.voice(E.bus);
+    const filt = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; return b; };
+    const gain = () => { const g = ctx.createGain(); g.gain.value = 0; g.connect(E.bus); return g; };
+    // vent (souffle 4-8 kHz) et grondement aéro / route (< 100 Hz), qui montent avec la vitesse
+    E.wind = gain(); E.nz.connect(filt('highpass', 4000, .5)).connect(filt('lowpass', 7000, .5)).connect(E.wind);
+    E.road = gain(); E.nz.connect(filt('lowpass', 95, .7)).connect(E.road);
+    // pneus : frottement (large bande ~1 kHz) et crissement (bande étroite)
+    E.tyre = gain(); E.nz.connect(filt('bandpass', 1100, .9)).connect(E.tyre);
+    E.sqf = filt('bandpass', 2600, 9); E.sq = gain(); E.nz.connect(E.sqf).connect(E.sq);
+    // vibreurs : bourdonnement 65-120 Hz
+    E.kO = ctx.createOscillator(); E.kO.type = 'sawtooth'; E.kO.frequency.value = 80; E.kO.start(); E.srcs.push(E.kO);
+    E.kerb = gain(); E.kO.connect(filt('lowpass', 260, .8)).connect(E.kerb);
+    E.rain = gain(); E.nz.connect(filt('lowpass', 1400)).connect(E.rain);
   },
-  // rpm, gaz, volume, hauteur (Doppler), crissement, pluie ; o = { gear, v, other: { rpm, thr, vol, pitch, gear } }
-  engine(rpm, thr, vol, pitch = 1, squeal = 0, rain = 0, o = {}) {
-    if (!this.eng) return; const e = this.eng, t = this.ctx.currentTime, dk = this.ducked ? .12 : 1;
-    this.setVoice(e.a, rpm, thr, vol, pitch, o.gear);
-    const ot = o.other; if (ot) this.setVoice(e.b, ot.rpm, ot.thr, ot.vol, ot.pitch, ot.gear); else e.b.out.gain.setTargetAtTime(0, t, .1);
-    e.sg.gain.setTargetAtTime(Math.min(.06, squeal * .08) * vol * dk, t, .05);
-    e.rg.gain.setTargetAtTime(rain * .03, t, .3);
-    e.wg.gain.setTargetAtTime(Math.min(.035, Math.pow((o.v || 0) / 90, 2) * .035) * vol * dk, t, .2);
+  // st = { a, b (voix), wind, road, tyre, squeal, kerb, kerbF, rain, mute }
+  engine(st) {
+    const E = this.eng; if (!E) return;
+    const t = this.ctx.currentTime, dt = E.t == null ? .016 : clamp(t - E.t, .001, .25); E.t = t;
+    const on = !st.mute, s = on ? st : {};
+    E.master.gain.setTargetAtTime(on ? (this.ducked ? .15 : 1) * this.VOL : 0, t, on ? .12 : .04);
+    this.setVoice(E.a, on && st.a, t, dt); this.setVoice(E.b, on && st.b, t, dt);
+    const sm = (g, v, tc) => g.gain.setTargetAtTime(v || 0, t, tc);
+    sm(E.wind, s.wind, .2); sm(E.road, (s.road || 0) + (s.kerb || 0) * .8, .05); sm(E.tyre, s.tyre, .08); sm(E.sq, s.squeal, .05); sm(E.kerb, s.kerb, .03); sm(E.rain, s.rain, .3);
+    if (s.kerbF) E.kO.frequency.setTargetAtTime(s.kerbF, t, .05);
+    if (s.squeal > .01) E.sqf.frequency.setTargetAtTime(2400 + Math.random() * 500, t, .04);
   },
   // acclamations de la foule (podium)
   cheer() {
@@ -5181,7 +5298,7 @@ const Sfx = {
     src.connect(bp).connect(g).connect(ctx.destination); src.start(); src.stop(t + 26);
     for (let k = 0; k < 60; k++) { const s = t + .5 + Math.random() * 12, c = ctx.createBufferSource(); c.buffer = this.noiseBuf(); const cg = ctx.createGain(), hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500; cg.gain.setValueAtTime(.05 * Math.random(), s); cg.gain.setTargetAtTime(0, s + .004, .01); c.connect(hp).connect(cg).connect(ctx.destination); c.start(s, Math.random()); c.stop(s + .08); }
   },
-  engineOff() { if (this.eng) { try { for (const v of [this.eng.a, this.eng.b]) { v.o.forEach(o => o.stop()); v.lfo.stop(); v.tb.stop(); v.nz.stop(); v.pn.stop(); v.out.disconnect(); } this.eng.nz.stop(); this.eng.bus.disconnect(); } catch (e) { } this.eng = null; } },
+  engineOff() { if (this.eng) { const E = this.eng; this.eng = null; try { E.master.gain.value = 0; for (const n of E.srcs) n.stop(); E.lim.disconnect(); } catch (e) { } } },
 };
 
 /* =====================================================================
@@ -7080,7 +7197,7 @@ function guestStep(r, rdt) {
     for (let k = 0; k < n; k++) { r.playerStep(me, h, inp); r.playerCollide(me); }
     for (const ev of r.ev) try { Brain.handle(ev); } catch (e) { }
     r.ev.length = 0;
-    me.gear = me.v < .5 ? 1 : Math.min(8, 1 + Math.floor(me.v / 10)); me.rpm = me.v < .5 ? 5000 + inp.thr * 5000 : 6000 + 6000 * ((me.v % 10) / 10);
+    Drive.step(me, rdt);
     const now = performance.now();
     if (now - (Game.g2t || 0) > 66) { Game.g2t = now; Net.send('g', [Math.round(me.x * 100), Math.round(me.z * 100), Math.round(me.h * 1000), Math.round(me.v * 10), Math.round((me.thr || 0) * 100), Math.round((me.brk || 0) * 100), Math.round((me.steer || 0) * 100)]); }
   }
@@ -7236,7 +7353,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V1.0.1';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V1.1.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -8119,7 +8236,7 @@ function updateDash() {
   const me = Game.race.cars.find(c => c.isPlayer);
   $('#ck-spd').innerHTML = Math.round(me.v * 3.6) + '<small>KM/H</small>';
   $('#ck-gear').textContent = me.v < .5 && me.thr < .1 ? 'N' : me.gear;
-  const n = Math.round(clamp((me.rpm - 6000) / 6000, 0, 1) * 15);
+  const n = Math.round(clamp((me.rpm - 9000) / 3000, 0, 1) * 15);
   $$('#ck-revs i').forEach((i, k) => i.className = k < n ? (k < 5 ? 'g' : k < 10 ? 'r' : 'b') : '');
   $('#ck-ers').style.width = me.bat + '%';
   $('#ck-batp').textContent = Math.round(me.bat) + '%';
@@ -8366,26 +8483,53 @@ function frame(now) {
   }
 }
 
-// Son du moteur : voiture suivie par l'écran principal (embarquée = plein volume, TV/hélico = selon distance, effet Doppler)
+// Son des voitures : la voiture suivie par l'écran principal (« à bord » en embarquée / caméra T / poursuite ;
+// depuis la caméra en TV, hélico et sur le mur des écrans : distance, effet Doppler, moins de graves)
+// + la voiture la plus proche de la caméra (on l'entend arriver et s'éloigner).
 function engineAudio(r, w, dt) {
   if (!Game.prefs.sound || !Sfx.eng) return;
-  const v0 = Game.views[0], c = w.mainCar, cam = w.mainCam;
-  if (!c || !cam || !v0) return Sfx.engine(0, 0, 0);
-  const t = v0.spec.type, inside = t === 'onboard' || t === 'tcam' || t === 'rear' || t === 'chase';
-  let vol = 1, pitch = 1, best = c;
-  if (!inside) {
-    let bd = 1e9; for (const [x] of w.cars) { if (x.dnf) continue; const d = Math.hypot(x.x - cam.position.x, x.z - cam.position.z); if (d < bd) { bd = d; best = x; } }
-    vol = clamp(30 / (bd + 10), 0, 1) * (t === 'heli' ? .5 : 1);
-    const prev = w._aud && w._aud.c === best ? w._aud.d : bd; const vr = dt > 0 ? (bd - prev) / dt : 0;
-    pitch = clamp(340 / (340 + vr), .75, 1.3); w._aud = { c: best, d: bd };
-  } else vol = t === 'chase' ? .7 : 1;
-  const squeal = best.isPlayer ? best.slide || 0 : 0;
-  // deuxième voix : la voiture la plus proche de la caméra (on l'entend arriver et s'éloigner)
-  let other = null;
-  { let bd = 1e9, oc = null; const p = cam.position; for (const [x] of w.cars) { if (x === best || x.dnf || (x.pit && x.v < 1)) continue; const d = Math.hypot(x.x - p.x, x.z - p.z); if (d < bd) { bd = d; oc = x; } }
-    if (oc && bd < 160) { const prev = w._aud2 && w._aud2.c === oc ? w._aud2.d : bd, vr = dt > 0 ? (bd - prev) / dt : 0; w._aud2 = { c: oc, d: bd };
-      other = { rpm: oc.rpm || 8000, thr: oc.thr || 0, gear: oc.gear, vol: clamp(22 / (bd + 6), 0, .8) * (inside ? .55 : 1) * (Game.role === 'pilot' ? 1 : .6), pitch: clamp(340 / (340 + vr), .7, 1.35) }; } }
-  Sfx.engine(best.rpm || 4000, best.thr || 0, (Game.role === 'pilot' ? 1 : .6) * vol, pitch, squeal, r.rain, { gear: best.gear, v: inside ? best.v : 0, other });
+  Drive.fr++;
+  const v0 = Game.views[0], cam = w.mainCam, c = w.mainCar;
+  if (!c || !cam || !v0 || Game.paused) return Sfx.engine({ mute: 1 });
+  const ty = v0.spec.type, rc = r.rc || {}, scDrv = Game.role === 'rc' && !!(rc.sc && rc.sc.manual);
+  const view = /^(onboard|eyes|tcam|rear|scin)$/.test(ty) ? 2 : /^(chase|scchase)$/.test(ty) ? 1 : 0;
+  const near = Game.role === 'pilot' || scDrv, mix = near ? 1 : Game.role === 'rc' ? .75 : .6;
+  const spd = near ? 1 : Math.max(1, Game.speed || 1), P = cam.position;
+  // Doppler : vitesse d'approche réelle (corrigée de l'accélération x2/x4/x8 : la hauteur du son reste réaliste)
+  // (changement de caméra ou de vue = saut de distance : pas d'effet Doppler sur cette image, sinon « couac » de hauteur)
+  const cut = ty + ':' + (ty === 'tv' && w.tv ? w.tv.cam : '');
+  const dop = (k, x, d) => {
+    const o = w[k], same = o && o.c === x && o.cut === cut, vr = same && dt > 0 ? (d - o.d) / dt / spd : 0;
+    const p = Math.abs(vr) > 130 ? o.p : clamp(343 / (343 + clamp(vr, -120, 120)), .72, 1.4); // saut non physique (image très lente) : on garde la hauteur
+    w[k] = { c: x, d, cut, p }; return p;
+  };
+  const snd = x => {
+    const sc = x === rc.sc || x === rc.med;
+    if (Game.remote && !(x._dvF >= Drive.fr - 3)) Drive.step(x, dt * spd, sc, true); // tablette miroir : pas de simulation locale
+    const off = x.dnf || x.rec || !(x.rpm > 0);
+    const brk = x._inf ? x._bi : x.brk || 0, thr = brk > .15 && !x.manual ? 0 : x._inf ? x._ti : x.thr || 0; // l'ordinateur garde 0,6 de gaz en fin de freinage : on l'ignore
+    return { car: x, kind: sc ? 'v8' : 'f1', rpm: off ? 0 : x.rpm, gear: x.gear, thr, brk, v: x.v || 0, lim: x.lim };
+  };
+  const A = snd(c);
+  if (view) { A.vol = (view === 2 ? 1 : .72) * mix; A.pitch = 1; A.air = view === 2 ? 16000 : 9000; A.low = view === 2 ? 0 : -3; }
+  else { const d = Math.hypot(c.x - P.x, (c.y || 0) - P.y, c.z - P.z); A.vol = clamp(40 / (d + 15), 0, 1) * (ty === 'heli' ? .6 : 1) * mix; A.pitch = dop('_aud', c, d); A.air = clamp(600000 / (d + 35), 1500, 16000); A.low = -6; }
+  if (!near) A.low -= 4;
+  let oc = null, bd = 170;
+  const cand = x => { if (!x || x === c || x.dnf || x.x === undefined || (x.pit && x.v < 1)) return; const d = Math.hypot(x.x - P.x, x.z - P.z); if (d < bd) { bd = d; oc = x; } };
+  for (const [x] of w.cars) cand(x);
+  cand(rc.sc);
+  let B = null;
+  if (oc) { B = snd(oc); B.vol = clamp(24 / (bd + 8), 0, .8) * (view ? .5 : .9) * mix; B.pitch = dop('_aud2', oc, bd); B.air = clamp(450000 / (bd + 25), 1200, 14000); B.low = near ? -4 : -9; }
+  // couches communes, d'après la voiture suivie : vent, grondement, pneus, vibreurs
+  const kmh = (c.v || 0) * 3.6, nf = view ? mix * (view === 2 ? 1 : .7) : A.vol * .5, sp = Math.min(1.3, Math.pow(kmh / 300, 1.6));
+  const lat = c.latA && c.v > 5 ? c.latA / aLat(c.v) : 0;
+  const scrub = clamp((lat - .7) / .3, 0, 1) * clamp(c.v / 30, 0, 1) * .6 + A.brk * clamp(c.v / 70, 0, 1) * .5;
+  const squeal = Math.max(c.manual ? c.slide || 0 : 0, clamp((lat - 1) * 8, 0, 1) * .5);
+  Sfx.engine({ a: A, b: B,
+    wind: view ? mix * (view === 2 ? 1 : .6) * Sfx.WIND * sp : 0,
+    road: nf * Sfx.ROAD * sp, tyre: nf * Sfx.TYRE * (Math.min(1, kmh / 250) * .25 + scrub),
+    squeal: nf * Sfx.SQUEAL * clamp(squeal, 0, 1), kerb: nf * Sfx.KERB * (c.kerb || 0), kerbF: clamp((c.v || 0) * 1.6, 25, 120),
+    rain: (r.rain || 0) * .4 * (view ? 1 : .5) });
 }
 
 /* ---------------- DIRECTION DE COURSE (rôle « commissaire ») ----------------
