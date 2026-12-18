@@ -5191,36 +5191,65 @@ const Sfx = {
    jouée avec un filtre « radio de F1 ».
    ===================================================================== */
 const Neural = {
-  st: 'off', mod: null, id: null, err: '', prog: 0, cache: new Map(),
-  // Désactivée sur iPad / iPhone : le modèle (~65 Mo) + la 3D dépassaient la mémoire autorisée par iOS → plantage
+  st: 'off', mod: null, id: null, err: '', prog: 0, cache: new Map(), have: [], known: null, dl: null, bad: false, scanned: false,
+  // voix françaises Piper proposées (chacune se télécharge à part, une seule fois)
+  VOICES: [
+    { id: 'fr_FR-tom-medium', n: 'Tom', d: 'homme, posé', mb: 65 },
+    { id: 'fr_FR-gilles-low', n: 'Gilles', d: 'homme, grave', mb: 65 },
+    { id: 'fr_FR-upmc-medium', n: 'UPMC', d: 'voix de studio', mb: 75 },
+    { id: 'fr_FR-mls-medium', n: 'MLS', d: 'voix de livre audio', mb: 75 },
+    { id: 'fr_FR-siwis-medium', n: 'Siwis', d: 'femme', mb: 65 },
+  ],
+  // Désactivée sur iPad / iPhone : le modèle (~65 Mo) + la 3D dépassaient la mémoire autorisée par iOS → plantage.
+  // Il n'existe pas de modèle français Piper plus léger (les « low » font la même taille), donc on ne la réactive pas.
   ios() { return /iP(ad|hone|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
-  avail() { return !window.claude && typeof WebAssembly === 'object' && !this.ios(); },
+  avail() { return !window.claude && typeof WebAssembly === 'object' && typeof Worker === 'function' && !this.ios(); },
   async lib() {
-    if (!this.mod) this.mod = await import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');
+    if (!this.mod) this.mod = await Promise.race([import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm'), new Promise((_, rej) => setTimeout(() => rej(new Error('délai')), 20000))]);
     return this.mod;
   },
-  async pickId(m) {
+  name(id) { const x = this.VOICES.find(v => v.id === id); return x ? x.n : id; },
+  async listIds(m) {
+    if (this.known) return this.known;
     let ids = [];
     try { const v = await m.voices(); ids = (Array.isArray(v) ? v : Object.values(v || {})).map(x => typeof x === 'string' ? x : (x.key || x.id)).filter(Boolean); } catch (e) { }
-    const pref = ['fr_FR-tom-medium', 'fr_FR-upmc-medium', 'fr_FR-mls-medium', 'fr_FR-gilles-low', 'fr_FR-siwis-medium', 'fr_FR-siwis-low'];
-    return pref.find(p => ids.includes(p)) || ids.find(i => /^fr_FR/.test(i)) || 'fr_FR-siwis-medium';
+    return this.known = ids;
   },
-  // au lancement : si la voix a déjà été téléchargée, on la prépare sans rien demander
+  async pickId(m) {
+    const ids = await this.listIds(m);
+    const pref = this.VOICES.map(v => v.id).concat(['fr_FR-siwis-low']);
+    return pref.find(p => this.have.includes(p)) || pref.find(p => ids.includes(p)) || ids.find(i => /^fr_FR/.test(i)) || 'fr_FR-siwis-medium';
+  },
+  // au lancement (ou à l'ouverture des réglages) : on regarde quelles voix sont déjà téléchargées, sans rien télécharger
   async init() {
-    if (!this.avail() || this.st === 'ready' || this.st === 'loading') return;
+    if (!this.avail() || this.st === 'loading') return;
     try {
-      const m = await this.lib(); this.id = await this.pickId(m);
-      const stored = await m.stored(); if ((stored || []).includes(this.id)) this.st = 'ready';
+      const m = await this.lib(); const ids = await this.listIds(m);
+      if (ids.length) this.VOICES = this.VOICES.filter(v => ids.includes(v.id));
+      const stored = await m.stored(); this.have = (stored || []).filter(i => /^fr_FR/.test(i));
+      this.id = await this.pickId(m);
+      if (this.have.length) this.st = 'ready';
     } catch (e) { }
+    this.scanned = true;
   },
-  async download(onProg) {
-    if (!this.avail()) return false;
-    this.st = 'loading'; this.err = '';
+  async download(onProg, id) {
+    if (!this.avail() || this.dl) return false;
+    this.st = 'loading'; this.err = ''; this.prog = 0; this.dl = id || 'auto';
     try {
-      const m = await this.lib(); this.id = await this.pickId(m);
-      await m.download(this.id, p => { if (p && p.total) { this.prog = p.loaded / p.total; onProg && onProg(this.prog); } });
-      this.st = 'ready'; return true;
-    } catch (e) { this.st = 'error'; this.err = 'téléchargement impossible (vérifie ta connexion Internet)'; console.warn(e); return false; }
+      const m = await this.lib(); id = id || await this.pickId(m); this.dl = id;
+      await m.download(id, p => { if (p && p.total) { this.prog = p.loaded / p.total; onProg && onProg(this.prog); } });
+      if (!this.have.includes(id)) this.have.push(id);
+      if (!this.id || !this.have.includes(this.id)) this.id = id;
+      this.dl = null; this.bad = false; this.st = 'ready'; return true;
+    } catch (e) { this.dl = null; this.st = this.have.length ? 'ready' : 'error'; this.err = 'téléchargement impossible (vérifie ta connexion Internet)'; console.warn(e); return false; }
+  },
+  // voix neuronale à utiliser pour un rôle (null = voix de l'appareil)
+  idFor(role) {
+    const p = Game.prefs; if (!p.neural || this.bad || !this.avail() || !this.have.length) return null;
+    const pref = role === 'eng' ? p.voiceEng : role === 'comm' ? p.voiceComm : p.voiceDrv;
+    if (pref && pref.startsWith('nn:')) { const id = pref.slice(3); return this.have.includes(id) ? id : null; }
+    if (role === 'comm') return null; // le commentateur garde sa voix de l'appareil sauf choix explicite
+    return this.have.includes(this.id) ? this.id : this.have[0];
   },
   // Le calcul de la voix se fait dans un « worker » (fil séparé) : l'image du jeu ne se fige plus pendant que l'IA parle.
   worker() {
@@ -5239,26 +5268,36 @@ self.onmessage = async e => { const { id, text, voiceId } = e.data;
     } catch (e) { this.w = null; }
     return this.w;
   },
-  predict(text) {
+  predict(text, voiceId) {
     const w = this.worker(); if (!w) return Promise.reject(new Error('worker'));
-    return new Promise((res, rej) => { const id = ++this.seq; this.jobs.set(id, { res, rej }); w.postMessage({ id, text, voiceId: this.id }); setTimeout(() => { if (this.jobs.delete(id)) rej(new Error('délai')); }, 20000); });
+    return new Promise((res, rej) => { const id = ++this.seq; this.jobs.set(id, { res, rej }); w.postMessage({ id, text, voiceId: voiceId || this.id }); setTimeout(() => { if (this.jobs.delete(id)) rej(new Error('délai')); }, 20000); });
   },
-  async say(text, role, onEnd) {
-    const ab = await this.predict(text);
+  async say(text, role, onEnd, voiceId) {
+    const ab = await this.predict(text, voiceId);
     Sfx.init(); const ctx = Sfx.ctx; if (!ctx) throw new Error('audio');
     const buf = await ctx.decodeAudioData(ab);
     const src = ctx.createBufferSource(); src.buffer = buf;
-    // l'ingénieur un peu plus grave, le pilote un peu plus vif
-    src.playbackRate.value = role === 'eng' ? .96 : 1.05;
-    // filtre radio : bande téléphonique + légère saturation + souffle
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 320;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600;
-    const pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 1700; pk.Q.value = 1; pk.gain.value = 5;
-    const ws = ctx.createWaveShaper(), cv = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; cv[i] = Math.tanh(x * 1.8); } ws.curve = cv;
-    const g = ctx.createGain(); g.gain.value = 1.1;
-    src.connect(hp).connect(lp).connect(pk).connect(ws).connect(g).connect(ctx.destination);
-    Sfx.hiss(true);
-    let done = false; const fin = () => { if (!done) { done = true; Sfx.hiss(false); onEnd && onEnd(); } };
+    const radio = role !== 'comm';
+    // l'ingénieur un peu plus grave, le pilote un peu plus vif, le commentateur naturel
+    src.playbackRate.value = role === 'eng' ? .96 : role === 'comm' ? 1.02 : 1.05;
+    const g = ctx.createGain();
+    if (radio) {
+      // filtre radio : bande téléphonique + légère saturation + souffle
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 320;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600;
+      const pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 1700; pk.Q.value = 1; pk.gain.value = 5;
+      const ws = ctx.createWaveShaper(), cv = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; cv[i] = Math.tanh(x * 1.8); } ws.curve = cv;
+      g.gain.value = 1.1;
+      src.connect(hp).connect(lp).connect(pk).connect(ws).connect(g).connect(ctx.destination);
+      Sfx.hiss(true);
+    } else {
+      // voix « télé » : pleine bande, juste compressée
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90;
+      const cp = ctx.createDynamicsCompressor(); cp.threshold.value = -20; cp.ratio.value = 3;
+      g.gain.value = 1.2;
+      src.connect(hp).connect(cp).connect(g).connect(ctx.destination);
+    }
+    let done = false; const fin = () => { if (!done) { done = true; if (radio) Sfx.hiss(false); onEnd && onEnd(); } };
     src.onended = fin; setTimeout(fin, (buf.duration / src.playbackRate.value) * 1000 + 1500);
     src.start();
     Neural.stopCur = () => { try { src.stop(); } catch (e) { } fin(); };
@@ -5267,54 +5306,123 @@ self.onmessage = async e => { const { id, text, voiceId } = e.data;
 
 const Speech = {
   ok: 'speechSynthesis' in window,
-  voices() { return this.ok ? speechSynthesis.getVoices().filter(v => /^fr/i.test(v.lang)) : []; },
+  // voix « gadget » ou très robotiques (Apple : Albert, Zarvox… ; moteurs Eloquence / eSpeak) : jamais proposées
+  ROBOT: /\b(albert|bad ?news|bahh|bells|boing|bubbles|cellos|deranged|good ?news|grandma|grandpa|grand-m[eè]re|grand-p[eè]re|hysterical|jester|junior|kathy|organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox|fred|eddy|flo|reed|rocko|sandy|shelley)\b|eloquence|espeak|novelty/i,
+  MALE: /\b(thomas|nicolas|henri|r[ée]my|paul|claude|jacques|mathieu|guillaume|antoine|gilles|pierre|yves|alain|j[ée]r[ôo]me|fabrice|daniel|alexandre|f[ée]lix|jean|louis|maxime|olivier|fran[çc]ois|hugo|lucien|thierry|benoit|beno[iî]t)\b/i,
+  FEMALE: /\b(am[ée]lie|audrey|aur[ée]lie|marie|virginie|julie|denise|[ée]lo[iï]se|hortense|vivienne|c[ée]line|l[ée]a|chantal|joana|sylvie|brigitte|charlotte|coralie|jacqueline|yvette|ariane|sabina|jos[ée]phine|c[ée]leste|lucie|caroline|sophie|nathalie|florence|manon|claire)\b/i,
+  all() { return this.ok ? speechSynthesis.getVoices().filter(v => /^fr/i.test(v.lang)) : []; },
+  voices() { const a = this.all(), good = a.filter(v => !this.robot(v)); return good.length ? good : a; },
+  robot(v) { return this.ROBOT.test(v.name + ' ' + (v.voiceURI || '')); },
+  key(v) { return v.voiceURI || v.name; },
+  find(pref) { if (!pref || pref.startsWith('nn:')) return null; const vs = this.sorted(); return vs.find(v => this.key(v) === pref) || vs.find(v => v.name === pref) || null; },
+  same(a, b) { return !!a && !!b && this.key(a) === this.key(b); },
+  gender(v) { const n = v.name + ' ' + (v.voiceURI || ''); return this.MALE.test(n) ? 'm' : this.FEMALE.test(n) ? 'f' : ''; },
+  tier(v) {
+    const n = (v.name + ' ' + (v.voiceURI || '')).toLowerCase();
+    if (/premium/.test(n)) return 'Premium';
+    if (/enhanced|am[ée]lior/.test(n)) return 'Améliorée';
+    if (/natural|naturel|neural|wavenet|studio|siri|microsoft.*online/.test(n)) return 'Naturelle';
+    return '';
+  },
   rank(v) {
     const n = (v.name + ' ' + (v.voiceURI || '')).toLowerCase(); let s = 0;
-    if (/premium|enhanced|am[ée]lior|neural|natural|naturel|siri|wavenet|studio/.test(n)) s += 20;
-    if (/google/.test(n)) s += 8;
-    if (/microsoft.*online/.test(n)) s += 12;
-    if (/compact|espeak|eloquence|grandma|grandpa|rocko|shelley|sandy|flo|reed|eddy/.test(n)) s -= 15;
+    if (/premium/.test(n)) s += 34;
+    else if (/enhanced|am[ée]lior/.test(n)) s += 26;
+    if (/siri/.test(n)) s += 24;
+    if (/microsoft.*(online|natural)/.test(n)) s += 30;
+    else if (/natural|naturel|neural|wavenet|studio/.test(n)) s += 24;
+    if (/google/.test(n)) s += 12;
+    if (/compact/.test(n)) s -= 12;
+    if (this.robot(v)) s -= 60;
     if (/fr[-_]fr/i.test(v.lang)) s += 3;
     return s;
+  },
+  label(v) {
+    const t = this.tier(v), reg = /ca$/i.test(v.lang) ? ' (Canada)' : /be$/i.test(v.lang) ? ' (Belgique)' : /ch$/i.test(v.lang) ? ' (Suisse)' : '';
+    const nm = v.name.replace(/\s*\((enhanced|premium|am[ée]lior[ée]e?)\)/i, '');
+    return (t ? t + ' · ' : '') + nm + reg;
   },
   sorted() { return this.voices().slice().sort((a, b) => this.rank(b) - this.rank(a)); },
   pickVoice(role, seed) {
     const vs = this.sorted(); if (!vs.length) return null;
     const pref = role === 'eng' ? Game.prefs.voiceEng : role === 'comm' ? Game.prefs.voiceComm : Game.prefs.voiceDrv;
-    const chosen = pref && vs.find(v => v.name === pref); if (chosen) return chosen;
-    if (role === 'eng') return vs[0];
-    if (role === 'comm') { const male = vs.find(v => /thomas|nicolas|daniel|henri|paul|claude|jacques|mathieu|guillaume|antoine/i.test(v.name) && v !== this.pickVoice('eng', 0)); return male || vs[Math.min(1, vs.length - 1)]; }
-    const good = vs.filter(v => this.rank(v) >= this.rank(vs[0]) - 5);
-    return good.length > 1 ? good[1 + (seed % (good.length - 1))] : vs[Math.min(1, vs.length - 1)];
+    const chosen = this.find(pref); if (chosen) return chosen;
+    // les meilleures voix (même niveau de qualité), en priorité des voix d'homme comme à la radio F1
+    const top = this.rank(vs[0]), good = vs.filter(v => this.rank(v) >= top - 8), male = good.filter(v => this.gender(v) === 'm');
+    if (role === 'eng') return male[0] || good[0];
+    const eng = this.pickVoice('eng', 0);
+    if (role === 'comm') return male.find(v => !this.same(v, eng)) || good.find(v => !this.same(v, eng)) || vs.find(v => !this.same(v, eng) && this.gender(v) === 'm' && this.rank(v) > top - 20) || eng;
+    // les pilotes sont des hommes : jamais de voix de femme pour eux (sinon même voix que l'ingénieur, avec une hauteur décalée)
+    const pool = good.filter(v => !this.same(v, eng) && this.gender(v) !== 'f');
+    return pool.length ? pool[seed % pool.length] : eng;
+  },
+  // nombres « à la française » comme à la radio : 1,2 → une seconde deux ; 0,8 → huit dixièmes ; 1:23.456 → une minute 23 secondes 456
+  secs(sign, a, b) {
+    const sg = sign === '+' ? 'plus ' : sign ? 'moins ' : '', ai = +a, un = n => n === 1 ? 'une' : String(n);
+    const dec = b.length === 3 && b[0] === '0' ? 'zéro ' + (+b) : b;
+    if (b.length >= 2 && ai >= 60) { const m = Math.floor(ai / 60), ss = ai % 60; return sg + un(m) + ' minute' + (m > 1 ? 's ' : ' ') + ss + ' secondes ' + dec; }
+    if (b.length === 1) {
+      if (ai === 0) return b === '0' ? 'moins d\'un dixième' : sg + (b === '1' ? 'un dixième' : b + ' dixièmes');
+      return sg + un(ai) + ' seconde' + (ai > 1 ? 's' : '') + (b === '0' ? '' : ' ' + b);
+    }
+    if (ai === 0) { const k = +(b.length === 2 ? b + '0' : b); return sg + (k <= 1 ? 'un millième' : k + ' millièmes'); }
+    return sg + un(ai) + ' seconde' + (ai > 1 ? 's ' : ' ') + dec;
   },
   // texte plus naturel à l'oral
-  clean(t) {
-    return t.replace(/km\/h/g, ' kilomètres-heure').replace(/(\d) ?%/g, '$1 pour cent').replace(/\bP(\d+)/g, 'P $1').replace(/(\d+):(\d\d)\.(\d)\d*/g, '$1 minute $2 secondes $3').replace(/\bDRS\b/g, 'D R S').replace(/…/g, ', ').replace(/ !/g, '!');
+  norm(t) {
+    t = String(t || '');
+    t = t.replace(/(\d+):(\d\d)\.(\d{1,3})\d*/g, (_, m, s, d) => this.secs('', String(+m * 60 + +s), d.padEnd(3, '0')));
+    t = t.replace(/([+\-−]?)(\d+),(\d{1,3})(?!\d)(?:\s*(?:secondes?|s)\b)?(?!\s*(?:%|pour ?cent|psi|kilos?|kg|km|degr|°|bars?|m[eè]tres?|m\b|tours?\b|litres?))/g, (_, sg, a, b) => this.secs(sg, a, b));
+    return t.replace(/km\/h/g, ' kilomètres-heure').replace(/(\d) ?%/g, '$1 pour cent').replace(/\bkg\b/g, 'kilos').replace(/\bpsi\b/g, 'P S I')
+      .replace(/\b(du|[Ll]e|au|[Uu]n) VSC\b/g, (_, a) => ({ du: 'de la', le: 'la', Le: 'La', au: 'à la', un: 'une', Un: 'Une' })[a] + ' voiture de sécurité virtuelle').replace(/\bVSC\b/g, 'voiture de sécurité virtuelle').replace(/\bSC\b/g, 'safety car').replace(/\bDRS\b/g, 'D R S').replace(/\bERS\b/g, 'E R S').replace(/\bDNF\b/g, 'abandon').replace(/\bGP\b/g, 'Grand Prix')
+      .replace(/\bP(\d+)\b/g, 'P $1').replace(/\bQ([123])\b/g, 'Q $1').replace(/\bF1\b/g, 'F 1')
+      .replace(/\b[A-ZÉÈ]{2,}(?:\s+[A-ZÉÈ]{2,})+\b/g, w => w.toLowerCase()).replace(/\b([A-ZÉÈ]{4,})\b/g, w => w.toLowerCase())
+      .replace(/\b([Dd])e une\b/g, "$1'une").replace(/[«»"“”]/g, '').replace(/\s*[—–]\s*/g, ', ').replace(/…|\.\.\./g, ', ').replace(/ ([!?;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+  },
+  clean(t) { return this.norm(t); },
+  // phrases découpées : la voix marque de vraies pauses et ne lit pas d'un bloc
+  split(t) {
+    const out = []; let cur = '';
+    for (const s of (t.match(/[^.!?]+[.!?]*\s*/g) || [t])) {
+      const x = s.trim(); if (!x) continue;
+      if (x.length > 160) { for (const p of x.split(/,\s+/)) { if (cur && (cur + ' ' + p).length > 160) { out.push(cur); cur = ''; } cur = cur ? cur + (/[.!?,:;]$/.test(cur) ? ' ' : ', ') + p : p; } continue; }
+      if (cur && cur.length < 22) cur += ' ' + x; else { if (cur) out.push(cur); cur = x; }
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [t];
   },
   prime() { if (!this.ok) return; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { } },
   say(text, role, seed, onEnd) {
     // iPad : si le micro est resté ouvert sans qu'on parle, on le ferme avant que la voix démarre
     // (sinon iOS bascule son mode audio pendant la phrase et l'image se fige)
     if (Mic.isIOS && Mic.running && !Mic.gate) Mic.idleOff();
-    if (Game.prefs.neural && Neural.st === 'ready' && Neural.avail() && role !== 'comm') {
-      Neural.say(this.clean(text), role, onEnd).catch(e => { console.warn('voix fluide', e); Neural.st = 'error'; Neural.err = 'calcul de la voix impossible sur cet appareil'; this.say(text, role, seed, onEnd); });
+    const r = role === 'eng' ? 'eng' : role === 'comm' ? 'comm' : 'drv';
+    const nid = Neural.idFor(r);
+    if (nid) {
+      Neural.say(this.norm(text), r, onEnd, nid).catch(e => { console.warn('voix fluide', e); Neural.bad = true; Neural.err = 'calcul de la voix impossible sur cet appareil'; this.say(text, role, seed, onEnd); });
       return;
     }
 
     if (!this.ok) { onEnd && setTimeout(onEnd, 400 + text.length * 55); return; }
-    const u = new SpeechSynthesisUtterance(this.clean(text));
     const h = [...(seed || 'x')].reduce((a, ch) => a + ch.charCodeAt(0), 0);
-    u.lang = 'fr-FR';
-    const v = this.pickVoice(role === 'eng' ? 'eng' : role === 'comm' ? 'comm' : 'drv', h); if (v) { u.voice = v; u.lang = v.lang; }
-    // une voix de qualité sonne mieux sans déformation : on garde la hauteur naturelle
-    u.rate = role === 'eng' ? 1.0 : role === 'comm' ? 1.13 : 1.07;
-    u.pitch = role === 'eng' ? 1 : role === 'comm' ? .96 : 1 + ((h % 5) - 2) * .03;
-    let done = false; const fin = () => { if (!done) { done = true; onEnd && onEnd(); } };
-    u.onend = fin; u.onerror = fin;
+    const v = this.pickVoice(r, h), same = r === 'drv' && this.same(v, this.pickVoice('eng', 0));
+    // une voix de qualité sonne mieux sans déformation : hauteur naturelle, sauf un léger écart pour distinguer les pilotes (plus net s'il a la même voix que l'ingénieur)
+    const rate = r === 'eng' ? 1.0 : r === 'comm' ? 1.1 : 1.06, pitch = r !== 'drv' ? 1 : same ? 1 + ((h % 4) - 1.5) * .05 : 1 + ((h % 5) - 2) * .025;
+    const parts = this.split(this.norm(text)), radio = r !== 'comm';
+    let done = false; const fin = () => { if (!done) { done = true; if (radio) Sfx.hiss(false); onEnd && onEnd(); } };
+    if (radio) Sfx.hiss(true);
+    parts.forEach((p, i) => {
+      const u = new SpeechSynthesisUtterance(p); u.lang = 'fr-FR'; if (v) { u.voice = v; u.lang = v.lang; }
+      const ex = /!$/.test(p);
+      // léger changement de rythme d'une phrase à l'autre (comme quelqu'un qui parle), plus vif sur les exclamations
+      u.rate = Math.max(.85, Math.min(1.3, rate + (((h + i * 5) % 5) - 2) * .012 + (ex && r !== 'eng' ? .05 : 0)));
+      u.pitch = Math.max(.7, Math.min(1.3, pitch + (ex && r === 'comm' ? .05 : 0)));
+      u.onend = () => { if (i === parts.length - 1) fin(); }; u.onerror = fin;
+      speechSynthesis.speak(u);
+    });
     setTimeout(fin, 3000 + text.length * 120);
-    speechSynthesis.speak(u);
   },
-  test(role) { this.stop(); if (role === 'comm') return this.say('Extinction des feux, et c\'est parti ! Quel départ de Leclerc, il passe Verstappen au premier virage !', 'comm', 'COM'); this.say(role === 'eng' ? 'Box box, box box. On passe en pneus durs, écart de deux secondes sur Leclerc.' : 'Compris, je pousse ! Les pneus arrière commencent à glisser.', role, 'TST'); },
+  test(role) { this.stop(); if (role === 'comm') return this.say('Extinction des feux, et c\'est parti ! Quel départ de Leclerc, il passe Verstappen au premier virage ! Écart de 0,8 s, le DRS est ouvert.', 'comm', 'COM'); this.say(role === 'eng' ? 'Box box, box box. On passe en pneus durs. Écart de 1,2 s sur Leclerc, tu es P3.' : 'Compris, je pousse ! Les pneus arrière commencent à glisser.', role, 'TST'); },
   stop() { if (this.ok) speechSynthesis.cancel(); if (Neural.stopCur) { Neural.stopCur(); Neural.stopCur = null; } },
 };
 
@@ -7125,7 +7233,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · garages et roues aux stands';
+const APP_VER = '18 déc. · voix plus naturelles';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -8039,14 +8147,16 @@ function settingsModal(onClose) {
   const p = Game.prefs;
   const draw = () => {
     const vs = Speech.sorted();
-    const opts = sel => `<option value="">Automatique (meilleure voix)</option>` + vs.map(v => `<option value="${esc(v.name)}" ${v.name === sel ? 'selected' : ''}>${Speech.rank(v) >= 20 ? 'Premium · ' : ''}${esc(v.name)}</option>`).join('');
+    const nn = Neural.avail() ? Neural.VOICES.filter(x => Neural.have.includes(x.id)) : [];
+    const opts = sel => { const cur = Speech.find(sel); return `<option value="">Automatique (meilleure voix)</option>` + (nn.length ? `<optgroup label="Voix fluides (neuronales)">${nn.map(x => `<option value="nn:${x.id}" ${sel === 'nn:' + x.id ? 'selected' : ''}>${esc(x.n)} (${esc(x.d)})</option>`).join('')}</optgroup><optgroup label="Voix de l'appareil">` : '') + vs.map(v => `<option value="${esc(Speech.key(v))}" ${Speech.same(v, cur) ? 'selected' : ''}>${esc(Speech.label(v))}</option>`).join('') + (nn.length ? '</optgroup>' : ''); };
+    const nPrem = vs.filter(v => Speech.tier(v)).length;
     $('#modal-card').innerHTML = `<h3 style="font-size:22px;font-weight:900;font-style:italic;margin-bottom:12px">Réglages <small class="muted" style="font-size:12px;font-style:normal;font-weight:600">version ${APP_VER}</small></h3>
       <div class="opts">
-        <div class="opt"><label>Voix fluide (neuronale)</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${!Neural.avail() ? (Neural.ios() ? '<span class="muted" style="font-size:13px">Désactivée sur iPad : elle prenait trop de mémoire avec la 3D et faisait planter le jeu.</span>' : '<span class="muted" style="font-size:13px">Disponible dans l\'appli installée (site), pas sur claude.ai.</span>') : Neural.st === 'ready' ? `<div class="seg" id="st-nn"><button data-v="1" class="${p.neural ? 'on' : ''}">Activée</button><button data-v="0" class="${!p.neural ? 'on' : ''}">Désactivée</button></div><button class="btn small" id="st-nt">Écouter</button>` : Neural.st === 'loading' ? `<span class="muted" id="st-np">Téléchargement… ${Math.round(Neural.prog * 100)} %</span>` : `<button class="btn small team" id="st-nd">Télécharger (≈ 65 Mo)</button>`}</div></div>
-        ${Neural.avail() ? `<p class="muted" style="font-size:13px;margin:0">Une vraie voix de synthèse neuronale, calculée sur l'iPad : beaucoup plus naturelle et fluide, avec un effet radio. Téléchargement unique (Wi-Fi conseillé), puis elle marche sans Internet.${Neural.st === 'error' ? ' <b style="color:var(--warn)">Échec : ' + esc(Neural.err) + '. Réessaie.</b>' : ''}</p>` : ''}
+        <div class="opt"><label>Voix fluides (neuronales)</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${!Neural.avail() ? (Neural.ios() ? '<span class="muted" style="font-size:13px">Pas sur iPad ni iPhone : elles prennent trop de mémoire avec la 3D et faisaient planter le jeu. Prends plutôt les voix Premium ou Améliorées (voir plus bas).</span>' : '<span class="muted" style="font-size:13px">Disponible dans l\'appli installée (site), pas sur claude.ai.</span>') : Neural.have.length ? `<div class="seg" id="st-nn"><button data-v="1" class="${p.neural ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.neural ? 'on' : ''}">Désactivées</button></div><button class="btn small" id="st-nt">Écouter</button>` : !Neural.scanned ? '<span class="muted" style="font-size:13px">Recherche…</span>' : '<span class="muted" style="font-size:13px">Aucune installée</span>'}</div></div>
+        ${Neural.avail() ? Neural.VOICES.map(x => `<div class="opt"><label>${esc(x.n)} <small class="muted" style="font-weight:600">${esc(x.d)}</small></label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${Neural.have.includes(x.id) ? `<span class="muted" style="font-size:13px">Installée</span><button class="btn small" data-nt="${x.id}">Écouter</button>` : Neural.dl === x.id ? `<span class="muted" id="st-np">Téléchargement… ${Math.round(Neural.prog * 100)} %</span>` : `<button class="btn small team" data-nd="${x.id}" ${Neural.dl ? 'disabled' : ''}>Télécharger (≈ ${x.mb} Mo)</button>`}</div></div>`).join('') + `<p class="muted" style="font-size:13px;margin:0">De vraies voix de synthèse neuronale (Piper), calculées sur l'appareil : beaucoup plus naturelles, avec un effet radio pour l'ingénieur et le pilote. Chaque voix se télécharge une seule fois (Wi-Fi conseillé), puis marche sans Internet. Choisis ensuite une voix différente pour l'ingénieur, le pilote et le commentateur dans les listes ci-dessous.${Neural.err ? ' <b style="color:var(--warn)">Échec : ' + esc(Neural.err) + '. Réessaie.</b>' : ''}</p>` : ''}
         <div class="opt"><label for="st-ve">Voix de l'ingénieur</label><div style="display:flex;gap:6px;min-width:0"><select id="st-ve" class="btn" style="max-width:230px">${opts(p.voiceEng)}</select><button class="btn small" id="st-vet">Écouter</button></div></div>
         <div class="opt"><label for="st-vd">Voix du pilote</label><div style="display:flex;gap:6px;min-width:0"><select id="st-vd" class="btn" style="max-width:230px">${opts(p.voiceDrv)}</select><button class="btn small" id="st-vdt">Écouter</button></div></div>
-        <p class="muted" style="font-size:13px;margin:0">${vs.length ? vs.length + ' voix françaises trouvées.' : 'Aucune voix française trouvée pour l\'instant.'} Pour des voix bien plus humaines sur iPad : <b>Réglages de l'iPad, Accessibilité, Contenu énoncé, Voix, Français</b>, puis télécharge une voix « Améliorée » ou « Premium » (par exemple Thomas, Audrey ou Aurélie). Reviens ici : elle apparaît avec la mention Premium.</p>
+        <p class="muted" style="font-size:13px;margin:0">${vs.length ? vs.length + ' voix françaises trouvées' + (nPrem ? ', dont ' + nPrem + ' de qualité (Premium, Améliorée ou Naturelle).' : ', aucune de qualité pour l\'instant.') : 'Aucune voix française trouvée pour l\'instant.'} En « Automatique », le jeu prend la meilleure voix, et une voix différente pour l'ingénieur, les pilotes et le commentateur. Les voix gadgets (Albert, Zarvox, Grandma…) sont cachées. Pour des voix qui ne font plus robot sur iPad : <b>Réglages de l'iPad, Accessibilité, Contenu énoncé, Voix, Français (France)</b>, puis télécharge Thomas en « Améliorée » (voix d'homme, idéale pour l'ingénieur et le commentateur) et Audrey ou Aurélie en « Premium ». Ferme puis rouvre le jeu : elles apparaissent ici avec la mention Premium ou Améliorée.</p>
         <div class="opt"><label>Commentateur TV</label><div class="seg" id="st-cm"><button data-v="1" class="${p.comm ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.comm ? 'on' : ''}">Non</button></div></div>
         ${p.comm ? `<div class="opt"><label for="st-vc">Voix du commentateur</label><div style="display:flex;gap:6px;min-width:0"><select id="st-vc" class="btn" style="max-width:230px">${opts(p.voiceComm)}</select><button class="btn small" id="st-vct">Écouter</button></div></div>` : ''}
         <p class="muted" style="font-size:13px;margin:0">Un commentateur en français, façon direct à la télé : départ, dépassements, arrêts, accidents, safety car, arrivée et podium. Il se tait quand la radio parle. Choisis-lui une voix d'homme dynamique (par exemple Thomas en « Améliorée »).</p>
@@ -8075,10 +8185,11 @@ function settingsModal(onClose) {
         <p class="muted" style="font-size:12px;margin:0">Voitures détaillées : ${CarGLB.st === 'ready' ? 'chargées' : CarGLB.st === 'loading' ? 'chargement…' : CarGLB.st === 'na' ? 'disponibles dans l\'appli installée (site)' : CarGLB.st === 'off' ? 'qualité Moyenne ou plus' : 'échec du chargement' + (CarGLB.err ? ' (' + esc(String(CarGLB.err)) + ')' : '')}. Modèle 3D « 2026 Redbull RB22 » par Dave Love (Sketchfab), licence CC BY 4.0, allégé et recoloré pour chaque écurie. Roues « Formula 1 2012 Wheel » par Maxence Leret d'Aubigny (Sketchfab), licence CC BY 4.0. Safety Car « 2019 Mercedes-Benz AMG GTR Safety Car » par OUTPISTON (Sketchfab), licence CC BY-NC-SA 4.0. Grue « crane machine » par Abhijith Sajikumar (Sketchfab), licence CC BY 4.0. Mécaniciens « Car Mechanic Girl 2 » par tech.service.allwe (Sketchfab), licence CC BY 4.0.</p>
         <button class="btn primary" id="st-ok">Fermer</button>
       </div>`;
-    if ($('#st-nd')) $('#st-nd').onclick = () => { Neural.download(() => { const el = $('#st-np'); if (el) el.textContent = 'Téléchargement… ' + Math.round(Neural.prog * 100) + ' %'; }).then(ok => { if (ok) { p.neural = true; Store.savePrefs(p); toast('Voix fluide installée.'); } if ($('#modal').classList.contains('on') && $('#st-ve')) draw(); }); draw(); };
+    $$('#modal-card [data-nd]').forEach(b => b.onclick = () => { const id = b.dataset.nd; Neural.download(() => { const el = $('#st-np'); if (el) el.textContent = 'Téléchargement… ' + Math.round(Neural.prog * 100) + ' %'; }, id).then(ok => { if (ok) { p.neural = true; Store.savePrefs(p); toast('Voix ' + Neural.name(id) + ' installée.'); } if ($('#modal').classList.contains('on') && $('#st-ve')) draw(); }); draw(); });
+    $$('#modal-card [data-nt]').forEach(b => b.onclick = () => { Speech.stop(); Neural.say(Speech.norm('Box box, box box. On passe en pneus durs, écart de 1,2 s sur Hamilton.'), 'eng', null, b.dataset.nt).catch(e => toast('Voix fluide indisponible : ' + e.message)); });
     if ($('#st-nt')) $('#st-nt').onclick = () => { Speech.stop(); Neural.say('Box box, box box. On passe en pneus durs, écart de deux secondes sur Hamilton.', 'eng').catch(e => toast('Voix fluide indisponible : ' + e.message)); };
-    $('#st-ve').onchange = e => { p.voiceEng = e.target.value; Store.savePrefs(p); };
-    $('#st-vd').onchange = e => { p.voiceDrv = e.target.value; Store.savePrefs(p); };
+    $('#st-ve').onchange = e => { p.voiceEng = e.target.value; if (p.voiceEng.startsWith('nn:') && !p.neural) { p.neural = true; Store.savePrefs(p); draw(); } Store.savePrefs(p); };
+    $('#st-vd').onchange = e => { p.voiceDrv = e.target.value; if (p.voiceDrv.startsWith('nn:') && !p.neural) { p.neural = true; Store.savePrefs(p); draw(); } Store.savePrefs(p); };
     $('#st-vet').onclick = () => Speech.test('eng'); $('#st-vdt').onclick = () => Speech.test('drv');
     const seg = (id, fn) => $$('#' + id + ' button').forEach(b => b.onclick = () => { fn(b.dataset.v); Store.savePrefs(p); draw(); });
     seg('st-v', v => p.voice = v === '1'); seg('st-q', v => { p.quality = +v; if (p.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); } });
@@ -8095,12 +8206,13 @@ function settingsModal(onClose) {
     seg('st-nn', v => p.neural = v === '1');
     seg('st-cm', v => { p.comm = v === '1'; if (!p.comm) { Comm.q = []; Comm.cut(); } });
     seg('st-fm', v => p.formation = v === '1'); seg('st-pd', v => p.podium = v === '1');
-    if ($('#st-vc')) { $('#st-vc').onchange = e => { p.voiceComm = e.target.value; Store.savePrefs(p); }; $('#st-vct').onclick = () => Speech.test('comm'); }
+    if ($('#st-vc')) { $('#st-vc').onchange = e => { p.voiceComm = e.target.value; if (p.voiceComm.startsWith('nn:') && !p.neural) { p.neural = true; Store.savePrefs(p); draw(); } Store.savePrefs(p); }; $('#st-vct').onclick = () => Speech.test('comm'); }
     seg('st-mk', v => { p.micKeep = v === '1'; if (!p.micKeep && !Mic.gate) Mic.shutdown(); });
     $('#st-ok').onclick = () => { $('#modal').classList.remove('on'); onClose && onClose(); };
   };
   draw();
   $('#modal').classList.add('on');
+  if (Neural.avail() && !Neural.scanned) Neural.init().then(() => { if ($('#modal').classList.contains('on') && $('#st-ve')) draw(); });
   if (Speech.ok && !Speech.voices().length) speechSynthesis.onvoiceschanged = () => { if ($('#modal').classList.contains('on') && $('#st-ve')) draw(); };
 }
 
