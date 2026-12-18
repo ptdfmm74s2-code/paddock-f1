@@ -100,6 +100,9 @@ h1, h2, h3 { margin: 0; line-height: 1.1; text-wrap: balance; }
 .section { display: grid; gap: 10px; margin-bottom: 22px; }
 .section h3 { font-size: 15px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .opts { display: grid; gap: 12px; }
+/* téléphone : les options ne doivent jamais dépasser la largeur de l'écran */
+.card.opts { min-width: 0; max-width: 100%; box-sizing: border-box; } .opts > *, .opt > * { min-width: 0; max-width: 100%; } .stepper input[type=range] { min-width: 0; flex: 1 1 60px; }
+@media (max-width: 560px) { .tmdrop .tmlogo { max-width: 170px !important; } }
 .opt { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .opt label { font-weight: 700; }
 .gpgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -560,6 +563,7 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .tmdrop { grid-column: 1 / -1; border: 1px solid var(--kl); border-top: 3px solid var(--c); border-radius: 14px; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 16%, #131a28), #0d121c); padding: 14px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: center; animation: gpdrop .24s ease-out; transform-origin: top; scroll-margin-bottom: 120px; scroll-margin-top: 20px; }
 @media (prefers-reduced-motion: reduce) { .tmdrop { animation: none; } }
 .tmdrop .tmcar { width: 100%; height: auto; display: block; background: radial-gradient(ellipse at 50% 70%, #1d2638, #0b0f18 75%); border-radius: 10px; }
+.tmdrop .tmphoto { width: 100%; height: auto; display: block; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
 .tmdrop h4 { margin: 0; font-style: italic; font-weight: 900; font-size: 26px; line-height: 1.05; text-transform: uppercase; }
 .tmdrop .gpinfo { display: grid; gap: 8px; }
 .tmdrop .gpinfo p { margin: 0; color: var(--muted); font-size: 14.5px; }
@@ -7079,7 +7083,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = '18 déc. · accueil centré';
+const APP_VER = '18 déc. · photos des voitures';
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7148,6 +7152,9 @@ function renderHome() {
 // logos des écuries fournis par le propriétaire du jeu (dossier logos/)
 const TEAM_LOGOS = new Set(['alpine', 'aston', 'audi', 'ferrari', 'haas', 'mclaren', 'mercedes', 'rb', 'redbull', 'williams', 'cadillac']);
 const teamLogo = id => TEAM_LOGOS.has(id) ? `logos/${id}.png?v=2` : '';
+// photos des voitures vues de côté fournies par le propriétaire du jeu (dossier cars/)
+const TEAM_CARS = new Set(['alpine', 'aston', 'audi', 'cadillac', 'ferrari', 'haas', 'mclaren', 'mercedes', 'rb', 'redbull', 'williams']);
+const teamCarPic = tm => TEAM_CARS.has(tm.id) ? `<img class="tmphoto" src="cars/${tm.id}.jpg?v=1" alt="${esc(tm.name)}" onerror="this.outerHTML=teamCarSVG(TEAMS.find(x=>x.id==='${tm.id}'))">` : teamCarSVG(tm);
 function tmTileStyle(tm) {
   const lum = h => { const n = parseInt(String(h).slice(1), 16); return (.299 * (n >> 16 & 255) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
   return `--b:${tm.body};--a:${tm.acc};--a2:${tm.acc2};--t:${lum(tm.body) > .6 ? '#0b0d12' : '#fff'}`;
@@ -7221,7 +7228,7 @@ function renderSetup(kind) {
         for (const x of tiles) if (x.offsetTop === top && tiles.indexOf(x) > tiles.indexOf(last)) last = x;
         const box = document.createElement('div'); box.className = 'tmdrop'; box.style.setProperty('--c', tm.color);
         const chosen = tm.id === S.team;
-        box.innerHTML = `${teamCarSVG(tm)}<div class="gpinfo">${teamLogo(tm.id) ? `<img class="tmlogo" src="${teamLogo(tm.id)}" alt="${esc(tm.name)}">` : ''}<h4>${esc(tm.name)}</h4><p>${esc(tm.full)} · Moteur ${esc(tm.engine)}</p><div class="tmdrv">${tm.drivers.map(d => `<span>${flagSVG(d.nat)} ${esc(d.first)} ${esc(d.last)} <i>#${d.n}</i></span>`).join('')}</div><div class="gpbtns"><button class="btn primary" data-ok>${chosen ? 'Écurie choisie' : 'Confirmer cette écurie'}</button><button class="btn" data-no>Annuler</button></div></div>`;
+        box.innerHTML = `${teamCarPic(tm)}<div class="gpinfo">${teamLogo(tm.id) ? `<img class="tmlogo" src="${teamLogo(tm.id)}" alt="${esc(tm.name)}">` : ''}<h4>${esc(tm.name)}</h4><p>${esc(tm.full)} · Moteur ${esc(tm.engine)}</p><div class="tmdrv">${tm.drivers.map(d => `<span>${flagSVG(d.nat)} ${esc(d.first)} ${esc(d.last)} <i>#${d.n}</i></span>`).join('')}</div><div class="gpbtns"><button class="btn primary" data-ok>${chosen ? 'Écurie choisie' : 'Confirmer cette écurie'}</button><button class="btn" data-no>Annuler</button></div></div>`;
         last.after(box);
         $('[data-no]', box).onclick = close;
         $('[data-ok]', box).onclick = () => {
