@@ -316,6 +316,12 @@ table.std td.r, table.std th.r { text-align: right; }
 .has-touch .hud-btns { left: auto; right: max(10px, env(safe-area-inset-right)); bottom: auto; top: 22%; display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
 .has-touch .hud-btns .row { flex-wrap: nowrap; }
 .has-touch .minimap { display: none; }
+.cktxt-tg { display: none; }
+@media (max-height: 560px) {
+  .has-touch .hud-btns.pub .cktxt-tg { display: inline-flex; }
+  .has-touch .hud-btns.pub .cktxt:not(.open) { display: none; }
+  .has-touch .hud-btns.pub .cktxt.open { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(520px, 76vw); z-index: 40; }
+}
 @media (max-height: 560px) {
   .hud-tower { width: 150px; }
 
@@ -627,6 +633,10 @@ select.btn, input.btn, #modal-card select.btn, #modal-card input.btn { text-tran
 .tyrepick { border-radius: 999px; }
 .btn.flagbtn { border-radius: 12px; text-transform: none; letter-spacing: .02em; text-align: left; }
 .rcpanel .flagbtn.on { outline: 2px solid #5b8fe6; background: linear-gradient(180deg, var(--b1), var(--b2)); }
+html:lang(ja) { --fm: "Saira", "Titillium Web", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", system-ui, sans-serif; }
+html:lang(zh) { --fm: "Saira", "Titillium Web", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif; }
+@media (min-width: 1000px) { html:not([lang="fr"]) .wtop .gpname { max-width: 24vw; } html:not([lang="fr"]) .wtop .lap { max-width: 26vw; } html:not([lang="fr"]) .wtop .gpname, html:not([lang="fr"]) .wtop .lap { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+html:lang(ja) body, html:lang(zh) body { font-family: system-ui, -apple-system, "Hiragino Sans", "PingFang SC", "Noto Sans CJK JP", "Noto Sans CJK SC", sans-serif; }
 </style>
 </head>
 <body>
@@ -717,11 +727,274 @@ const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' ');
+const norm = s => { const t = s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' '); return I18N.on() ? I18N.inp(t) : t; };
 function fmtLap(t) { if (!isFinite(t) || t <= 0) return '—'; const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3); }
 function fmtGap(t) { return '+' + t.toFixed(t < 10 ? 3 : 1); }
 const frNum = (x, d = 1) => x.toFixed(d).replace('.', ',');
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms); }
+/* =====================================================================
+   LANGUES — le jeu reste en français à l'intérieur ; on traduit seulement ce que le joueur lit ou entend.
+   Français : rien ne change (aucune traduction, aucun observateur). Autres langues : fichier lang/<code>.json.
+   ===================================================================== */
+const I18N = {
+  LANGS: [['fr', 'Français'], ['en', 'English'], ['es', 'Español'], ['it', 'Italiano'], ['de', 'Deutsch'], ['pt', 'Português'], ['nl', 'Nederlands'], ['pl', 'Polski'], ['ja', '日本語'], ['zh', '中文']],
+  BCP: { fr: 'fr-FR', en: 'en-GB', es: 'es-ES', it: 'it-IT', de: 'de-DE', pt: 'pt-PT', nl: 'nl-NL', pl: 'pl-PL', ja: 'ja-JP', zh: 'zh-CN' },
+  lang: 'fr', S: null, fails: 0, bad: false, low: null, pats: [], cache: new Map(), part: new Set(), outs: new Set(), missing: new Set(), files: {}, obs: null, hooked: false, kwc: null,
+  orig: new WeakMap(), aorig: new WeakMap(),
+  ATTRS: ['title', 'placeholder', 'aria-label', 'alt', 'label'],
+  SKIP: 'script,style,textarea,[translate="no"],[contenteditable="true"]',
+  fr() { return this.lang === 'fr'; },
+  miss(x) { if (this.missing.size < 1500 && !/^[\p{Lu}][\p{L}'’.\-]+(?: [\p{Lu}][\p{L}'’.\-]+)*$/u.test(x) && !/^[\p{Lu}\d .#·\-]+$/u.test(x)) this.missing.add(x); },
+  on() { return this.lang !== 'fr' && !!this.S; },
+  bcp() { return this.BCP[this.lang] || 'fr-FR'; },
+  vre() { return this.lang === 'zh' ? /^(zh|cmn)/i : new RegExp('^' + this.lang, 'i'); },
+  pick() {
+    let c = null; try { c = localStorage.getItem('pf1-lang'); } catch (e) { }
+    if (c && this.BCP[c]) return c;
+    for (const l of (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''])) { const p = String(l || '').slice(0, 2).toLowerCase(); if (this.BCP[p]) return p; }
+    return 'fr';
+  },
+  async load(c) {
+    if (this.files[c]) return this.files[c];
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null, tm = setTimeout(() => ctl && ctl.abort(), 9000);
+    try {
+      const r = await fetch('lang/' + c + '.json?v=' + encodeURIComponent(APP_VER), ctl ? { signal: ctl.signal } : {});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return this.files[c] = await r.json();
+    } finally { clearTimeout(tm); }
+  },
+  use(c, j) {
+    this.lang = c; this.cache.clear(); this.part.clear(); this.outs.clear(); this.missing.clear(); this.kwc = null;
+    if (c === 'fr' || !j) { this.lang = 'fr'; this.S = null; this.low = null; this.pats = []; return; }
+    this.S = new Map(Object.entries(j.s || {})); this.low = new Map();
+    for (const [k, v] of this.S) { const l = k.toLowerCase(); if (!this.low.has(l)) this.low.set(l, v); this.outs.add(v); }
+    this.pats = (j.t || []).map(([p, ks, tr]) => this.comp(p, ks, tr)).filter(Boolean);
+  },
+  comp(p, ks, tr) {
+    const parts = p.split(/\{(\d+)\}/), esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let re = '^', lit = '', idx = [], adj = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2 === 0) { const s = parts[i]; re += s.split(' ').map(esc).join('\\s+'); if (s.trim().length > lit.length) lit = s.trim(); if (!s && i > 0 && i < parts.length - 1 && /[vp]/.test(ks[+parts[i - 1]] || 'v') && /[v]/.test(ks[+parts[i + 1]] || 'v')) adj.push(idx.length); continue; }
+      const n = +parts[i], k = ks[n] || 'v'; idx.push(n);
+      re += k === 'n' || k === 'd' ? '([+\\-−]?\\d+(?:[.,]\\d+)?|.*?)' : k === 't' ? '(\\d+:\\d\\d(?:[.,]\\d+)?|[—–-]+|.*?)' : k === 's' ? '(s|es|x|e|re|er|ème|)' : k === 'p' ? '(.+?)' : '(.*?)';
+    }
+    try { return { re: new RegExp(re + '$', 'i'), lit: lit.toLowerCase(), idx, ks, tr, adj }; } catch (e) { return null; }
+  },
+  num(v) { v = String(v == null ? '' : v); return /^(en|ja|zh)$/.test(this.lang) ? v.replace(/(\d),(\d)/g, '$1.$2') : v; },
+  plural(x, f) {
+    if (f.length < 2) return f[0] || '';
+    let c = 'other'; try { c = new Intl.PluralRules(this.lang).select(isNaN(x) ? 2 : x); } catch (e) { c = x === 1 ? 'one' : 'other'; }
+    const order = f.length >= 4 ? ['one', 'few', 'many', 'other'] : f.length === 3 ? ['one', 'few', 'other'] : ['one', 'other'];
+    const i = order.indexOf(c); return f[i < 0 ? f.length - 1 : i];
+  },
+  ord(x) {
+    const L = this.lang; if (L === 'en') { const s = (x % 100 >= 11 && x % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[x % 10] || 'th'; return x + s; }
+    return L === 'ja' ? x + '位' : L === 'zh' ? '第' + x : /^(es|it|pt)$/.test(L) ? x + 'º' : x + '.';
+  },
+  fill(t, m, d) {
+    const val = n => { const j = t.idx.indexOf(n); return j < 0 ? '' : (m[j + 1] || ''); };
+    const conv = n => { const v = val(n), k = t.ks[n] || 'v'; if (/^[+\-−]?\d+(?:[.,]\d+)?$/.test(v) || ((k === 'n' || k === 'd' || k === 't') && !/[A-Za-zÀ-ÿ]/.test(v))) return this.num(v); if (k === 's' && /^(s|es|x|e|re|er|ème|)$/.test(v)) return v; if (!v) return v; const f0 = this.fails, r = this.T(v, d + 1); if (this.fails > f0) { if (/(^|[\s'’])[a-zà-ÿ]{2,}/.test(v)) this.bad = true; else this.fails = f0; } return r; };
+    return t.tr.replace(/\{([po]):(\d+)((?:\|[^|}]*)*)\}|\{(\d+)\}/g, (_, f, a, forms, b) => {
+      if (b != null) return conv(+b);
+      const x = parseFloat(String(val(+a)).replace(',', '.').replace('−', '-'));
+      return f === 'p' ? this.plural(x, forms.slice(1).split('|')) : this.ord(x);
+    });
+  },
+  cas(src, v, ci) {
+    const L = src.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '');
+    if (L.length >= 2 && L === L.toUpperCase()) return v.toUpperCase();
+    if (!ci) return v;
+    const a = src.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/), i = v.search(/[A-Za-zÀ-ÖØ-öø-ÿ]/);
+    if (!a || i < 0) return v;
+    const up = a[0] !== a[0].toLowerCase();
+    if (up) return v.slice(0, i) + v[i].toUpperCase() + v.slice(i + 1);
+    if (this.lang !== 'de' && v[i + 1] && v[i + 1] === v[i + 1].toLowerCase()) return v.slice(0, i) + v[i].toLowerCase() + v.slice(i + 1);
+    return v;
+  },
+  one(c, d) {
+    let v = this.S.get(c); if (v != null) return this.cas(c, v, false);
+    const lc = c.toLowerCase();
+    v = this.low.get(lc); if (v != null) return this.cas(c, v, true);
+    if (d > 3) return null;
+    for (const t of this.pats) {
+      if (t.lit && !lc.includes(t.lit)) continue;
+      let m = t.re.exec(c); if (m) { if (t.adj.length) m = this.split(t, m, d); const bad0 = this.bad; this.bad = false; const f = this.fill(t, m, d), bad = this.bad; this.bad = bad0; if (!bad) return this.cas(c, f, false); }
+    }
+    return null;
+  },
+  // deux valeurs collées ({2}{3}) : on cherche la coupure où les deux morceaux se traduisent
+  split(t, m, d) {
+    m = [...m];
+    const ok = x => !x || !/[A-Za-zÀ-ÿ]/.test(x) || this.outs.has(x.trim()) || this.one(x.trim().replace(/\s+/g, ' '), d + 1) != null;
+    for (const g of t.adj) {
+      const a = g, b = g + 1, all = (m[a] || '') + (m[b] || '');
+      if (ok(m[a]) && ok(m[b])) continue;
+      for (let k = 1; k <= all.length; k++) { const L = all.slice(0, k), R = all.slice(k); if (ok(L) && ok(R) && /[A-Za-zÀ-ÿ]/.test(L)) { m[a] = L; m[b] = R; break; } }
+    }
+    return m;
+  },
+  // phrases collées les unes aux autres : on traduit morceau par morceau
+  sent(c, d) {
+    if (d > 2) return null;
+    const re = /([.!?…]+)(\s+)(?=[«"A-ZÀ-ÖØ-Þ¿¡0-9])|(\s+[·—–]\s+)/g; const bits = []; let last = 0, m;
+    while ((m = re.exec(c))) { if (m[1]) { bits.push(c.slice(last, m.index + m[1].length), m[2]); } else { bits.push(c.slice(last, m.index), m[3]); } last = re.lastIndex; }
+    if (!bits.length) return null;
+    bits.push(c.slice(last));
+    // plus longue suite de phrases reconnue d'abord (un modèle peut couvrir plusieurs phrases)
+    let ok = false; const n = bits.length;
+    for (let i = 0; i < n; i += 2) {
+      const p = bits[i]; if (!p || !/[A-Za-zÀ-ÿ]/.test(p)) continue;
+      let done = false;
+      for (let j = n - 1; j > i && !done; j -= 2) {
+        const q = bits.slice(i, j + 1).join(''); const r = this.one(q, d + 1);
+        if (r != null) { bits[i] = r; for (let k = i + 1; k <= j; k++) bits[k] = ''; i = j; ok = done = true; }
+      }
+      if (done) continue;
+      const r = this.outs.has(p) ? p : this.one(p, d + 1);
+      if (r != null) { bits[i] = r; ok = true; } else { this.fails++; if (!d) this.miss(p); }
+    }
+    if (!ok) return null;
+    if (/^(ja|zh)$/.test(this.lang)) for (let i = 1; i < bits.length; i += 2) if (/^\s+$/.test(bits[i])) bits[i] = '';
+    return bits.join('');
+  },
+  T(s, d = 0, nm = false) {
+    if (this.lang === 'fr' || !this.S || s == null) return s;
+    s = String(s);
+    if (!/[A-Za-zÀ-ÿ]/.test(s) || this.outs.has(s)) return s;
+    const hit = this.cache.get(s); if (hit !== undefined) { if (hit === s || this.part.has(s)) this.fails++; return hit; }
+    const f0 = this.fails;
+    const lead = s.match(/^\s*/)[0], core0 = s.slice(lead.length), trail = core0.match(/\s*$/)[0];
+    const core = core0.slice(0, core0.length - trail.length).replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ');
+    let r = this.one(core, d);
+    if (r == null) { const w = core.match(/^([(\[«“"·•–—\-]+\s*)(.+?)(\s*[)\]»”"]*)$|^(.+?)(\s*[)\]»”":]+)$/); if (w) { const a = w[1] || '', b = w[2] || w[4], c = w[3] || w[5] || ''; const x = this.one(b, d); if (x != null) r = a + x + c; } }
+    if (r == null) { const w = core.match(/^(.+?)\s*\(([^()]+)\)$/); if (w) { const x = this.one(w[1], d); if (x != null) { const y = this.one(w[2], d); r = x + (/^(ja|zh)$/.test(this.lang) ? '（' + (y != null ? y : w[2]) + '）' : ' (' + (y != null ? y : w[2]) + ')'); } } }
+    if (r == null && d < 3) { const w = core.match(/^([^:]{2,40}?) : (.+)$/); if (w) { const x = this.one(w[1], d); if (x != null) { const y = this.T(w[2], d + 1); r = x + (/^(ja|zh)$/.test(this.lang) ? '：' : ': ') + y; } } }
+    if (r == null) r = this.sent(core, d);
+    let out = s;
+    if (r == null) this.fails++;
+    if (r == null) { if (!d && !nm && core.length > 1 && !/^[+\-−]?\d+(?:[.,]\d+)?\s?(km\/h|psi|kg|°C?|%)$/.test(core)) this.miss(core); }
+    else { if (/^(ja|zh)$/.test(this.lang)) r = r.replace(/([\u3000-\u9fff\uff00-\uffef])\s+(?=[\u3000-\u9fff\uff00-\uffef])/g, '$1'); out = lead + r + trail; }
+    if (this.cache.size > 20000) { this.cache.clear(); this.part.clear(); }
+    if (this.outs.size > 40000) { this.outs.clear(); for (const v of this.S.values()) this.outs.add(v); }
+    if (r != null || !d) { this.cache.set(s, out); if (this.fails > f0) this.part.add(s); } if (out !== s && this.fails === f0) this.outs.add(out);
+    return out;
+  },
+  /* ---- textes de la page ---- */
+  tn(n) {
+    const v = n.data, r = this.orig.get(n);
+    if (r && v === r.o && r.l === this.lang) return;
+    const fr = r && v === r.o ? r.f : v;
+    if (!/[A-Za-zÀ-ÿ]/.test(fr)) { if (r) this.orig.delete(n); return; }
+    const o = this.T(fr); this.orig.set(n, { f: fr, o, l: this.lang }); if (o !== v) n.data = o;
+  },
+  at(el, a) {
+    const v = el.getAttribute(a); if (v == null) return;
+    let m = this.aorig.get(el); const r = m && m[a];
+    if (r && v === r.o && r.l === this.lang) return;
+    const fr = r && v === r.o ? r.f : v;
+    if (!/[A-Za-zÀ-ÿ]/.test(fr)) return;
+    if (!m) this.aorig.set(el, m = {});
+    const o = this.T(fr); m[a] = { f: fr, o, l: this.lang }; if (o !== v) el.setAttribute(a, o);
+  },
+  el(e) { for (const a of this.ATTRS) if (e.hasAttribute(a)) this.at(e, a); },
+  walk(root) {
+    if (!root) return;
+    if (root.nodeType === 3) { const p = root.parentElement; if (p && !p.closest(this.SKIP)) this.tn(root); return; }
+    if (root.nodeType !== 1 || root.closest(this.SKIP)) return;
+    const S = /^(SCRIPT|STYLE|TEXTAREA)$/;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeType === 1 && (S.test(n.tagName) || n.getAttribute('translate') === 'no' || n.getAttribute('contenteditable') === 'true') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    this.el(root); let n;
+    while ((n = w.nextNode())) n.nodeType === 3 ? this.tn(n) : this.el(n);
+  },
+  mo(list) {
+    for (const m of list) {
+      if (m.type === 'childList') { for (const n of m.addedNodes) if (n.isConnected) this.walk(n); }
+      else if (m.type === 'characterData') { const p = m.target.parentElement; if (p && m.target.isConnected && !p.closest(this.SKIP)) this.tn(m.target); }
+      else if (m.target.isConnected && !m.target.closest('[translate="no"]')) this.at(m.target, m.attributeName);
+    }
+  },
+  hooks() {
+    if (this.hooked) return; this.hooked = true;
+    try { this.obs = new MutationObserver(l => this.mo(l)); this.obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: this.ATTRS }); } catch (e) { }
+    // écrans de contrôle et podium dessinés dans des canvas
+    try {
+      const P = CanvasRenderingContext2D.prototype, ft = P.fillText, st = P.strokeText, mt = P.measureText, me = this;
+      P.fillText = function (t, ...a) { return ft.call(this, me.on() ? me.T(t) : t, ...a); };
+      P.strokeText = function (t, ...a) { return st.call(this, me.on() ? me.T(t) : t, ...a); };
+      P.measureText = function (t) { return mt.call(this, me.on() ? me.T(t) : t); };
+    } catch (e) { }
+    for (const k of ['alert', 'confirm', 'prompt']) { const f = window[k]; if (typeof f === 'function') window[k] = (m, ...a) => f.call(window, this.on() ? this.T(m) : m, ...a); }
+  },
+  apply() {
+    document.documentElement.lang = this.lang;
+    if (this.lang !== 'fr') this.hooks();
+    if (this.obs) this.walk(document.body);
+    try { Speech.stop(); } catch (e) { }
+  },
+  async set(c, save = true) {
+    if (!this.BCP[c]) c = 'fr';
+    if (save) try { localStorage.setItem('pf1-lang', c); } catch (e) { }
+    let j = null;
+    if (c !== 'fr') { try { j = await this.load(c); } catch (e) { console.warn('langue', e); if (save) toast('Langue indisponible pour le moment (connexion ?).'); return false; } }
+    this.use(c, j); this.apply(); return true;
+  },
+  init() {
+    const c = this.pick(); if (c === 'fr') return;
+    const de = document.documentElement; de.style.visibility = 'hidden';
+    const show = () => { de.style.visibility = ''; }, t = setTimeout(show, 3000);
+    this.set(c, false).finally(() => { clearTimeout(t); show(); });
+  },
+  /* ---- voix ---- */
+  MALE: /\b(daniel|arthur|oliver|aaron|tom|alex|david|mark|george|james|rishi|gordon|lee|jorge|diego|juan|carlos|pablo|enrique|andr[eé]s|luca|cosimo|giorgio|roberto|markus|yannick|stefan|hans|viktor|martin|felipe|joaquim|duarte|ricardo|cristiano|xander|frank|daan|colin|maarten|krzysztof|jacek|adam|otoya|hattori|ichiro|keita|kenji|li-?mu|kangkang|yunxi|yunyang|yunjian)\b/i,
+  gender(n) { return !this.fr() && this.MALE.test(n) ? 'm' : ''; },
+  SP: {
+    en: { min: ['minute', 'minutes'], sec: ['second', 'seconds'], kmh: 'kilometres per hour', gp: 'Grand Prix' },
+    es: { min: ['minuto', 'minutos'], sec: ['segundo', 'segundos'], kmh: 'kilómetros por hora', gp: 'Gran Premio' },
+    it: { min: ['minuto', 'minuti'], sec: ['secondo', 'secondi'], kmh: 'chilometri orari', gp: 'Gran Premio' },
+    de: { min: ['Minute', 'Minuten'], sec: ['Sekunde', 'Sekunden'], kmh: 'Stundenkilometer', gp: 'Grand Prix' },
+    pt: { min: ['minuto', 'minutos'], sec: ['segundo', 'segundos'], kmh: 'quilómetros por hora', gp: 'Grande Prémio' },
+    nl: { min: ['minuut', 'minuten'], sec: ['seconde', 'seconden'], kmh: 'kilometer per uur', gp: 'Grand Prix' },
+    pl: { min: ['minuta', 'minuty', 'minut', 'minuty'], sec: ['sekunda', 'sekundy', 'sekund', 'sekundy'], kmh: 'kilometrów na godzinę', gp: 'Grand Prix' },
+    ja: { min: ['分'], sec: ['秒'], kmh: 'キロ', gp: 'グランプリ' },
+    zh: { min: ['分'], sec: ['秒'], kmh: '公里每小时', gp: '大奖赛' },
+  },
+  // texte lu à voix haute (hors français) : chronos, unités, sigles
+  sn(t) {
+    const w = this.SP[this.lang] || this.SP.en, cjk = /^(ja|zh)$/.test(this.lang), sp = cjk ? '' : ' ';
+    const W = (k, n) => this.plural(n, w[k]);
+    t = String(t || '');
+    t = t.replace(/(\d+):(\d\d)[.,](\d{1,3})\d*/g, (_, m, s, d) => (+m ? +m + sp + W('min', +m) + sp : '') + (+s) + (/^(en|ja|zh)$/.test(this.lang) ? '.' : ',') + d + sp + W('sec', 2));
+    t = t.replace(/(\d+):(\d\d)(?!\d|[.,]\d)/g, (_, m, s) => (+m ? +m + sp + W('min', +m) : '') + (+s ? (+m ? sp : '') + (+s) + sp + W('sec', +s) : (+m ? '' : '0' + sp + W('sec', 0))));
+    t = t.replace(/([+\-−]?\d+(?:[.,]\d+)?)\s?s(?![\p{L}\d])/gu, (_, n) => n + sp + W('sec', Math.abs(parseFloat(n.replace(',', '.').replace('−', '-'))) || 0));
+    t = t.replace(/km\/h/g, ' ' + w.kmh).replace(/\bDRS\b/g, 'D R S').replace(/\bERS\b/g, 'E R S').replace(/\bVSC\b/g, 'V S C').replace(/\bSC\b/g, 'safety car').replace(/\bGP\b/g, w.gp)
+      .replace(/\bP(\d+)\b/g, 'P $1').replace(/\bQ([123])\b/g, 'Q $1').replace(/\bF1\b/g, 'F 1');
+    if (!cjk) t = t.replace(/(^|[^\p{L}])(\p{Lu}{2,}(?:\s+\p{Lu}{2,})+)(?=[^\p{L}]|$)/gu, (_, a, b) => a + b.toLowerCase());
+    if (!cjk) t = t.replace(/(^|[^\p{L}])(\p{Lu}{4,})(?=[^\p{L}]|$)/gu, (_, a, b) => a + b.toLowerCase());
+    return t.replace(/[«»"“”„]/g, '').replace(/\s*[—–]\s*/g, cjk ? '、' : ', ').replace(/…|\.\.\./g, cjk ? '、' : ', ').replace(/\s{2,}/g, ' ').trim();
+  },
+  /* ---- radio écrite dans une autre langue : mots-clés ramenés au français que le jeu comprend ---- */
+  KW: {
+    en: "pit window|when do (i|we) pit|strategy=strategie;pit stop|box this lap|box now|come in|pit=box;stay out|don t pit|do not pit|no box|cancel=reste en piste;full wets?|wet tyres|rain tyres=pluie;intermediates?=inters;tyres?|tires?=pneus;flat out|go faster|attack|push=pousse;take it easy|slow down|manage|conserve|save=economise;defence|defense|defend=defend;let (him|her|them) (pass|through|by)|let your teammate (pass|through|by)|let (him|her) go|swap( positions)?=laisse passer;hold (your )?position|no fighting|don t attack=garde ta position;free to race|you can race=course libre;interval|gap=ecart;in front|ahead=devant;behind=derriere;forecast|weather|raining|rain=meteo;where am i|what position|what place=position;how many laps|laps left|laps remaining|laps to go=combien de tours;lap time|fastest lap|best lap|pace=chrono;battery|energy=batterie;damage|broken|front wing=degats;brakes?=freins;engine=moteur;problem|issue=probleme;team ?mate=coequipier;who is leading|who leads|leader=qui mene;thank you|thanks|understood|roger|got it=compris;well done|good job|great job|awesome|great=bravo;hello|hi=salut;how are you=ca va;how is the car|how does the car feel=voiture;what should i do|what now|advice=que dois;say again|repeat=repete;traffic=trafic;penalty=penalite;championship=championnat;wear=usure;yes|yeah|yep|sure=oui;no|nope=non",
+    es: "entra a boxes|a boxes|boxes|parada|entra=box;quedate fuera|no entres|cancela=reste en piste;neumaticos de lluvia|de lluvia extrema|mojados?=pluie;blandos?=tendres;intermedios?=inters;medios?=mediums;duros?=durs;neumaticos?|gomas?|ruedas=pneus;a tope|mas rapido|empuja|ataca|aprieta=pousse;ahorra|cuida|gestiona|conserva=economise;defiendete|defiende=defend;deja(le)? pasar( a tu companero)?|intercambia=laisse passer;manten (la )?posicion|no ataques=garde ta position;diferencia|distancia|hueco=ecart;delante=devant;detras=derriere;clima|lluvia|llueve|meteorologia=meteo;en que posicion|posicion=position;cuantas vueltas|vueltas restantes|quedan=combien de tours;estrategia=strategie;tiempo por vuelta|vuelta rapida|ritmo=chrono;bateria|energia=batterie;combustible|gasolina=essence;danos|aleron|roto=degats;frenos?=freins;motor=moteur;problema=probleme;companero=coequipier;quien lidera|lider=qui mene;gracias|entendido|recibido|vale=compris;bien hecho|buen trabajo|genial=bravo;hola=salut;que hago|consejo=que dois;repite=repete;si=oui;no=non",
+    it: "rientra|ai box|pit=box;resta fuori|non rientrare|annulla=reste en piste;da bagnato|full wet=pluie;morbide?=tendres;intermedie=inters;medie=mediums;dure=durs;pneumatici|gomme=pneus;a tutta|piu veloce|spingi|attacca=pousse;risparmia|gestisci|conserva|rallenta=economise;difenditi|difendi=defend;fallo passare|lascia passare|fai passare|scambio=laisse passer;mantieni (la )?posizione|non attaccare=garde ta position;distacco|distanza=ecart;davanti=devant;dietro=derriere;pioggia|piove=meteo;posizione=position;quanti giri|giri rimanenti|mancano=combien de tours;strategia|piano=strategie;tempo sul giro|giro veloce|passo=chrono;batteria|energia=batterie;carburante|benzina=essence;danni|alettone|rotto=degats;freni=freins;motore=moteur;problema=probleme;compagno( di squadra)?=coequipier;chi e in testa=qui mene;grazie|ricevuto|capito=compris;ottimo lavoro|grande=bravo;ciao=salut;cosa faccio|consiglio=que dois;ripeti=repete;si=oui;no=non",
+    de: "komm rein|reinkommen|boxenstopp|boxen=box;draussen bleiben|bleib draussen|nicht reinkommen|abbrechen=reste en piste;regenreifen=pluie;weichen?|weiche=tendres;mittleren?|mittlere=mediums;harten?|harte=durs;intermediates?=inters;reifen=pneus;vollgas|schneller|angreifen|greif an|pushen=pousse;sparen|schonen|managen|langsamer=economise;verteidigen|verteidige=defend;lass (ihn )?vorbei|vorbeilassen|platz tauschen|tauschen=laisse passer;position halten|halte (die )?position|nicht angreifen=garde ta position;abstand|lucke=ecart;vor mir|vorne=devant;hinter mir|hinten=derriere;wetter|regen=meteo;platz=position;wie viele runden|runden ubrig|verbleibende runden=combien de tours;rundenzeit|tempo=chrono;energie=batterie;sprit|benzin|kraftstoff=essence;schaden|frontflugel|kaputt=degats;bremsen?=freins;motor=moteur;problem=probleme;teamkollegen?=coequipier;wer fuhrt|fuhrender=qui mene;danke|verstanden|alles klar=compris;gut gemacht|klasse=bravo;hallo=salut;was soll ich tun|rat=que dois;wiederholen|nochmal=repete;ja=oui;nein=non",
+    pt: "entra|entrar|parada=box;fica fora|fique na pista|nao entra|cancela=reste en piste;pneus de chuva|chuva extrema=pluie;macios?=tendres;medios?=mediums;duros?=durs;intermediarios?=inters;acelera|ataca|empurra|a fundo|mais rapido=pousse;poupa|economiza|gere|conserva=economise;defende=defend;deixa (ele )?passar|troca=laisse passer;mantem (a )?posicao|nao ataques=garde ta position;diferenca|distancia=ecart;na frente|frente=devant;atras=derriere;tempo de volta|volta rapida|ritmo=chrono;chuva|chover|clima|tempo=meteo;posicao|lugar=position;quantas voltas|voltas restantes|faltam=combien de tours;estrategia|plano=strategie;bateria|energia=batterie;combustivel|gasolina=essence;danos|asa|quebrado=degats;travoes|freios=freins;motor=moteur;problema=probleme;companheiro=coequipier;quem lidera|lider=qui mene;obrigado|entendido|recebido=compris;bom trabalho|muito bem=bravo;ola=salut;o que faco|conselho=que dois;sim=oui;nao=non",
+    nl: "naar binnen|binnenkomen|pitstop|pit=box;buiten blijven|blijf buiten|niet binnenkomen|annuleer=reste en piste;regenbanden=pluie;zachte=tendres;harde=durs;intermediates?=inters;banden=pneus;vol gas|sneller|aanvallen|pushen=pousse;rustig aan|sparen|managen=economise;verdedigen|verdedig=defend;laat (hem )?(voorbij|passeren|erdoor)|wissel=laisse passer;positie (houden|vasthouden)|hou je positie=garde ta position;verschil|afstand|gat=ecart;voor mij|voor me=devant;achter mij|achter me=derriere;weer|regen=meteo;positie|plek=position;hoeveel rondes|rondes over=combien de tours;rondetijd|tempo=chrono;batterij|energie=batterie;brandstof=essence;schade|voorvleugel|kapot=degats;remmen=freins;motor=moteur;probleem=probleme;teamgenoot=coequipier;wie leidt|leider=qui mene;bedankt|dank je|begrepen|ontvangen=compris;goed gedaan|geweldig=bravo;hallo|hoi=salut;wat moet ik doen|advies=que dois;herhaal=repete;ja=oui;nee=non",
+    pl: "zjedź|zjeżdżaj|pit stop|pitstop=box;zostań na torze|nie zjeżdżaj|anuluj=reste en piste;deszczowe=pluie;przejściowe=inters;miękkie=tendres;pośrednie|średnie=mediums;twarde=durs;opony|opon=pneus;pełna moc|szybciej|atakuj|pchaj|ciśnij=pousse;oszczędzaj|zwolnij|spokojnie=economise;broń się|broń=defend;przepuść|zamiana=laisse passer;utrzymaj pozycję|nie atakuj=garde ta position;strata|różnica|dystans|przewaga=ecart;przede mną|z przodu=devant;za mną|z tyłu=derriere;pogoda|deszcz|pada=meteo;pozycja|pozycję|miejsce=position;ile okrążeń|pozostało=combien de tours;strategia=strategie;czas okrążenia|tempo=chrono;bateria|energia=batterie;paliwo=essence;uszkodzenia|skrzydło|zepsute=degats;hamulce=freins;silnik=moteur;problem=probleme;kolega z zespołu|partner=coequipier;kto prowadzi|lider=qui mene;dzięki|dziękuję|zrozumiałem|przyjąłem=compris;dobra robota|świetnie|brawo=bravo;cześć=salut;co mam robić|rada=que dois;powtórz=repete;tak=oui;nie=non",
+    ja: "ステイアウト|ピットに入らない=reste en piste;ボックス|ピット=box;フルウェット|ウェット|レインタイヤ=pluie;インターミディエイト|インター=inters;ソフト=tendres;ミディアム=mediums;ハード=durs;タイヤ=pneus;プッシュ|攻め|アタック=pousse;セーブ|温存|抑え=economise;ディフェンス|守=defend;順位を守|ポジションキープ=garde ta position;譲=laisse passer;ギャップ|差=ecart;天気|雨=meteo;順位|何位=position;残り|何周=combien de tours;戦略=strategie;ラップタイム|ペース=chrono;バッテリー=batterie;燃料=essence;ダメージ|壊=degats;ブレーキ=freins;エンジン=moteur;チームメイト=coequipier;ありがとう|了解=compris;よくやった|すごい|ナイス=bravo;こんにちは=salut;はい=oui;いいえ=non",
+    zh: "不进站|留在赛道=reste en piste;进站=box;半雨胎=inters;全雨胎|雨胎=pluie;软胎=tendres;中性胎=mediums;硬胎=durs;轮胎=pneus;进攻|加速|推=pousse;节省|保胎|省=economise;防守=defend;保持位置=garde ta position;让=laisse passer;差距=ecart;天气|下雨=meteo;名次|排名|第几=position;还剩|几圈=combien de tours;策略=strategie;圈速=chrono;电池=batterie;燃油=essence;损坏=degats;刹车=freins;引擎=moteur;队友=coequipier;谢谢|收到|明白=compris;干得好|太棒=bravo;你好=salut;好的|是的|可以=oui;不要=non",
+  },
+  kn: s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' '),
+  inp(t) {
+    const src = this.KW[this.lang]; if (!src) return t;
+    if (!this.kwc) {
+      const cjk = /^(ja|zh)$/.test(this.lang);
+      this.kwc = src.split(';').map(x => { const [a, b] = x.split('='); try { return [new RegExp(cjk ? '(' + this.kn(a) + ')' : '(^|[^\\p{L}])(?:' + this.kn(a) + ')(?=[^\\p{L}]|$)', 'gu'), b, cjk]; } catch (e) { return null; } }).filter(Boolean);
+    }
+    for (const [re, fr, cjk] of this.kwc) t = t.replace(re, cjk ? ' ' + fr + ' ' : '$1' + fr);
+    return t;
+  },
+};
 
 /* Sauvegarde locale (peut être indisponible : navigation privée, aperçu…) */
 const Store = {
@@ -5752,7 +6025,7 @@ const Neural = {
   },
   // voix neuronale à utiliser pour un rôle (null = voix de l'appareil)
   idFor(role) {
-    const p = Game.prefs; if (!p.neural || this.bad || !this.avail() || !this.have.length) return null;
+    const p = Game.prefs; if (!I18N.fr() || !p.neural || this.bad || !this.avail() || !this.have.length) return null;
     const pref = role === 'eng' ? p.voiceEng : role === 'comm' ? p.voiceComm : p.voiceDrv;
     if (pref && pref.startsWith('nn:')) { const id = pref.slice(3); return this.have.includes(id) ? id : null; }
     if (role === 'comm') return null; // le commentateur garde sa voix de l'appareil sauf choix explicite
@@ -5817,13 +6090,13 @@ const Speech = {
   ROBOT: /\b(albert|bad ?news|bahh|bells|boing|bubbles|cellos|deranged|good ?news|grandma|grandpa|grand-m[eè]re|grand-p[eè]re|hysterical|jester|junior|kathy|organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox|fred|eddy|flo|reed|rocko|sandy|shelley)\b|eloquence|espeak|novelty/i,
   MALE: /\b(thomas|nicolas|henri|r[ée]my|paul|claude|jacques|mathieu|guillaume|antoine|gilles|pierre|yves|alain|j[ée]r[ôo]me|fabrice|daniel|alexandre|f[ée]lix|jean|louis|maxime|olivier|fran[çc]ois|hugo|lucien|thierry|benoit|beno[iî]t)\b/i,
   FEMALE: /\b(am[ée]lie|audrey|aur[ée]lie|marie|virginie|julie|denise|[ée]lo[iï]se|hortense|vivienne|c[ée]line|l[ée]a|chantal|joana|sylvie|brigitte|charlotte|coralie|jacqueline|yvette|ariane|sabina|jos[ée]phine|c[ée]leste|lucie|caroline|sophie|nathalie|florence|manon|claire)\b/i,
-  all() { return this.ok ? speechSynthesis.getVoices().filter(v => /^fr/i.test(v.lang)) : []; },
+  all() { const re = I18N.vre(); return this.ok ? speechSynthesis.getVoices().filter(v => re.test(v.lang)) : []; },
   voices() { const a = this.all(), good = a.filter(v => !this.robot(v)); return good.length ? good : a; },
   robot(v) { return this.ROBOT.test(v.name + ' ' + (v.voiceURI || '')); },
   key(v) { return v.voiceURI || v.name; },
   find(pref) { if (!pref || pref.startsWith('nn:')) return null; const vs = this.sorted(); return vs.find(v => this.key(v) === pref) || vs.find(v => v.name === pref) || null; },
   same(a, b) { return !!a && !!b && this.key(a) === this.key(b); },
-  gender(v) { const n = v.name + ' ' + (v.voiceURI || ''); return this.MALE.test(n) ? 'm' : this.FEMALE.test(n) ? 'f' : ''; },
+  gender(v) { const n = v.name + ' ' + (v.voiceURI || ''); return this.MALE.test(n) ? 'm' : this.FEMALE.test(n) ? 'f' : I18N.gender(n); },
   tier(v) {
     const n = (v.name + ' ' + (v.voiceURI || '')).toLowerCase();
     if (/premium/.test(n)) return 'Premium';
@@ -5841,7 +6114,7 @@ const Speech = {
     if (/google/.test(n)) s += 12;
     if (/compact/.test(n)) s -= 12;
     if (this.robot(v)) s -= 60;
-    if (/fr[-_]fr/i.test(v.lang)) s += 3;
+    if (I18N.fr() ? /fr[-_]fr/i.test(v.lang) : v.lang.replace('_', '-').toLowerCase() === I18N.bcp().toLowerCase()) s += 3;
     return s;
   },
   label(v) {
@@ -5867,7 +6140,7 @@ const Speech = {
   secs(sign, a, b) {
     const sg = sign === '+' ? 'plus ' : sign ? 'moins ' : '', ai = +a, un = n => n === 1 ? 'une' : String(n);
     const dec = b.length === 3 && b[0] === '0' ? 'zéro ' + (+b) : b;
-    if (b.length >= 2 && ai >= 60) { const m = Math.floor(ai / 60), ss = ai % 60; return sg + un(m) + ' minute' + (m > 1 ? 's ' : ' ') + ss + ' secondes ' + dec; }
+    if (b.length >= 2 && ai >= 60) { const m = Math.floor(ai / 60), ss = ai % 60; return sg + un(m) + ' minute' + (m > 1 ? 's ' : ' ') + ss + (ss > 1 ? ' secondes ' : ' seconde ') + dec; }
     if (b.length === 1) {
       if (ai === 0) return b === '0' ? 'moins d\'un dixième' : sg + (b === '1' ? 'un dixième' : b + ' dixièmes');
       return sg + un(ai) + ' seconde' + (ai > 1 ? 's' : '') + (b === '0' ? '' : ' ' + b);
@@ -5877,8 +6150,10 @@ const Speech = {
   },
   // texte plus naturel à l'oral
   norm(t) {
+    if (!I18N.fr()) return I18N.sn(t);
     t = String(t || '');
     t = t.replace(/(\d+):(\d\d)\.(\d{1,3})\d*/g, (_, m, s, d) => this.secs('', String(+m * 60 + +s), d.padEnd(3, '0')));
+    t = t.replace(/\b(\d+):(\d\d)\b(?![.,]\d)/g, (_, m, s) => { const a = +m, b = +s, un = n => n === 1 ? 'une' : String(n); return (a ? un(a) + ' minute' + (a > 1 ? 's' : '') : '') + (b ? (a ? ' ' : '') + un(b) + ' seconde' + (b > 1 ? 's' : '') : a ? '' : 'zéro seconde'); });
     t = t.replace(/([+\-−]?)(\d+),(\d{1,3})(?!\d)(?:\s*(?:secondes?|s)\b)?(?!\s*(?:%|pour ?cent|psi|kilos?|kg|km|degr|°|bars?|m[eè]tres?|m\b|tours?\b|litres?))/g, (_, sg, a, b) => this.secs(sg, a, b));
     return t.replace(/km\/h/g, ' kilomètres-heure').replace(/(\d) ?%/g, '$1 pour cent').replace(/\bkg\b/g, 'kilos').replace(/\bpsi\b/g, 'P S I')
       .replace(/\b(du|[Ll]e|au|[Uu]n) VSC\b/g, (_, a) => ({ du: 'de la', le: 'la', Le: 'La', au: 'à la', un: 'une', Un: 'Une' })[a] + ' voiture de sécurité virtuelle').replace(/\bVSC\b/g, 'voiture de sécurité virtuelle').replace(/\bSC\b/g, 'safety car').replace(/\bDRS\b/g, 'D R S').replace(/\bERS\b/g, 'E R S').replace(/\bDNF\b/g, 'abandon').replace(/\bGP\b/g, 'Grand Prix')
@@ -5890,7 +6165,7 @@ const Speech = {
   // phrases découpées : la voix marque de vraies pauses et ne lit pas d'un bloc
   split(t) {
     const out = []; let cur = '';
-    for (const s of (t.match(/[^.!?]+[.!?]*\s*/g) || [t])) {
+    for (const s of (t.match(/[^.!?。！？]+[.!?。！？]*\s*/g) || [t])) {
       const x = s.trim(); if (!x) continue;
       if (x.length > 160) { for (const p of x.split(/,\s+/)) { if (cur && (cur + ' ' + p).length > 160) { out.push(cur); cur = ''; } cur = cur ? cur + (/[.!?,:;]$/.test(cur) ? ' ' : ', ') + p : p; } continue; }
       if (cur && cur.length < 22) cur += ' ' + x; else { if (cur) out.push(cur); cur = x; }
@@ -5903,6 +6178,7 @@ const Speech = {
     // iPad : si le micro est resté ouvert sans qu'on parle, on le ferme avant que la voix démarre
     // (sinon iOS bascule son mode audio pendant la phrase et l'image se fige)
     if (Mic.isIOS && Mic.running && !Mic.gate) Mic.idleOff();
+    text = I18N.T(text);
     const r = role === 'eng' ? 'eng' : role === 'comm' ? 'comm' : 'drv';
     const nid = Neural.idFor(r);
     if (nid) {
@@ -5910,7 +6186,7 @@ const Speech = {
       return;
     }
 
-    if (!this.ok) { onEnd && setTimeout(onEnd, 400 + text.length * 55); return; }
+    if (!this.ok || (!I18N.fr() && !this.all().length)) { onEnd && setTimeout(onEnd, 400 + text.length * 55); return; }
     const h = [...(seed || 'x')].reduce((a, ch) => a + ch.charCodeAt(0), 0);
     const v = this.pickVoice(r, h), same = r === 'drv' && this.same(v, this.pickVoice('eng', 0));
     // une voix de qualité sonne mieux sans déformation : hauteur naturelle, sauf un léger écart pour distinguer les pilotes (plus net s'il a la même voix que l'ingénieur)
@@ -5919,7 +6195,7 @@ const Speech = {
     let done = false; const fin = () => { if (!done) { done = true; if (radio) Sfx.hiss(false); onEnd && onEnd(); } };
     if (radio) Sfx.hiss(true);
     parts.forEach((p, i) => {
-      const u = new SpeechSynthesisUtterance(p); u.lang = 'fr-FR'; if (v) { u.voice = v; u.lang = v.lang; }
+      const u = new SpeechSynthesisUtterance(p); u.lang = I18N.bcp(); if (v) { u.voice = v; u.lang = v.lang; }
       const ex = /!$/.test(p);
       // léger changement de rythme d'une phrase à l'autre (comme quelqu'un qui parle), plus vif sur les exclamations
       u.rate = Math.max(.85, Math.min(1.3, rate + (((h + i * 5) % 5) - 2) * .012 + (ex && r !== 'eng' ? .05 : 0)));
@@ -5936,6 +6212,61 @@ const Speech = {
 /* =====================================================================
    RECONNAISSANCE VOCALE (micro, appui pour parler)
    ===================================================================== */
+/* ---- Accès réservé : options du propriétaire cachées au public (5 appuis rapides sur le numéro de version des Réglages) ---- */
+const Admin = {
+  H: '4fb7685a2b4e03db0f613c7c2ee422193be6a1886989aa0e1eb315b2946bff85', taps: [], mem: false, memV: false,
+  on() { if (this.mem) return true; try { return localStorage.getItem('pf1-admin') === '1'; } catch (e) { return false; } },
+  // radio vocale (micro) : seulement sur un appareil déverrouillé et si l'option est activée
+  voice() { if (!this.on()) return false; if (this.memV) return true; try { return localStorage.getItem('pf1-vradio') === '1'; } catch (e) { return false; } },
+  setVoice(v) { this.memV = !!v; try { if (v) localStorage.setItem('pf1-vradio', '1'); else localStorage.removeItem('pf1-vradio'); } catch (e) { } if (!v && typeof Mic !== 'undefined') Mic.shutdown(); this.sync(); },
+  // drapeaux : direction de course pour tous, sinon seulement sur un appareil déverrouillé
+  flags() { return (typeof Game !== 'undefined' && Game.role === 'rc') || this.on(); },
+  // course en cours : bouton micro, champ radio écrit et boutons Drapeaux suivent tout de suite l'option
+  sync() {
+    const v = this.voice(), w = document.getElementById('w-ptt'), c = document.getElementById('ck-ptt'), f = document.getElementById('ck-txt');
+    if (w) w.hidden = !v;
+    if (c) { c.hidden = !v; if (!v && f) f.hidden = false; }
+    const a = this.on();
+    for (const id of ['w-flags', 'ck-flags']) { const b = document.getElementById(id); if (b) b.hidden = !a; }
+  },
+  async check(code) {
+    try {
+      const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('pf1-admin:' + String(code || '').trim()));
+      return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('') === this.H;
+    } catch (e) { return false; }
+  },
+  unlock() { this.mem = true; try { localStorage.setItem('pf1-admin', '1'); } catch (e) { } this.sync(); },
+  lock() { this.mem = false; this.memV = false; try { localStorage.removeItem('pf1-admin'); localStorage.removeItem('pf1-vradio'); } catch (e) { } if (typeof Mic !== 'undefined') Mic.shutdown(); this.sync(); },
+  tap(done) {
+    const t = performance.now();
+    this.taps = this.taps.filter(x => t - x < 3000); this.taps.push(t);
+    if (this.taps.length >= 5) { this.taps = []; this.ask(done); }
+  },
+  ask(done) {
+    if (document.getElementById('adm-ov')) return;
+    const d = document.createElement('div');
+    d.id = 'adm-ov';
+    d.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
+    d.innerHTML = `<form id="adm-f" style="background:var(--panel,#10141B);border:1px solid var(--line,#2A3342);border-radius:18px;padding:20px;width:100%;max-width:340px;display:grid;gap:12px;color:#fff">
+      <div style="font-size:18px;font-weight:900">Code</div>
+      <input id="adm-c" class="btn" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="text-align:left;width:100%;box-sizing:border-box">
+      <p id="adm-e" style="color:var(--warn,#f5b400);min-height:1.2em;margin:0;font-size:14px"></p>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" id="adm-no">Annuler</button><button type="submit" class="btn primary" id="adm-ok">Valider</button></div>
+    </form>`;
+    document.body.appendChild(d);
+    const close = () => d.remove();
+    d.querySelector('#adm-no').onclick = close;
+    d.querySelector('#adm-c').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    d.querySelector('#adm-f').onsubmit = async e => {
+      e.preventDefault();
+      const inp = d.querySelector('#adm-c'), ok = await this.check(inp.value);
+      inp.value = '';
+      if (!ok) { d.querySelector('#adm-e').textContent = 'Code incorrect'; return; }
+      this.unlock(); close(); if (done) done();
+    };
+    setTimeout(() => { const i = d.querySelector('#adm-c'); if (i) i.focus(); }, 50);
+  },
+};
 const Mic = {
   Rec: window.SpeechRecognition || window.webkitSpeechRecognition,
   // Le micro est ouvert une seule fois (au premier appui) puis reste prêt : le bouton ne fait qu'ouvrir
@@ -5945,6 +6276,7 @@ const Mic = {
   deny() { this.denied = true; toast('Micro indisponible ici : écris ton message dans le champ radio.', 4000); document.dispatchEvent(new Event('mic-denied')); },
   ensure() {
     if (this.running) return true;
+    if (!Admin.voice()) return false; // version publique : jamais de micro
     if (!this.Rec || this.denied) return false;
     const r = new this.Rec(); r.lang = 'fr-FR'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
     r.onresult = e => { this.everWorked = true; this.results = e.results; if (this.gate && this.h && this.h.interim) this.h.interim(this.text() || '…'); };
@@ -5967,6 +6299,7 @@ const Mic = {
   },
   text() { const R = this.results; if (!R) return ''; let s = ''; for (let i = this.base; i < R.length; i++) s += R[i][0].transcript + ' '; return s.trim(); },
   start(h) {
+    if (!Admin.voice()) return false; // version publique : pas de radio vocale
     if (!this.Rec || this.denied) { this.deny(); return false; }
     clearTimeout(this.relT);
     Speech.stop();
@@ -6015,12 +6348,12 @@ const PL = { S: 'tendres', M: 'mediums', H: 'durs', I: 'intermédiaires', W: 'pn
 const Radio = {
   q: [], busy: false, el: null, log: [], prefs: { voice: true, others: true, readMine: true }, onLog: null, role: 'manager', hideT: 0, liveOn: false,
   mount(container) {
-    container.insertAdjacentHTML('beforeend', `<div class="radio-tv" aria-live="polite"><div class="rt-head"><span class="bar"></span><span class="lbl">RADIO</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><span class="who"></span></div><div class="rt-text"><span class="spk"></span><span class="txt"></span></div></div>`);
+    container.insertAdjacentHTML('beforeend', `<div class="radio-tv" aria-live="polite"><div class="rt-head"><span class="bar"></span><span class="lbl">RADIO</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><span class="who"></span></div><div class="rt-text"><span class="spk"></span><span class="txt" translate="no"></span></div></div>`);
     this.el = container.querySelector('.radio-tv');
   },
   reset() { this.q = []; this.busy = false; this.log = []; this.el = null; clearTimeout(this.hideT); clearInterval(this.typeT); Speech.stop(); },
   onPush: null,
-  push(m) { if (this.onPush) this.onPush(m); this.q.push(m); if (!this.busy) this.next(); },
+  push(m) { if (this.onPush) this.onPush(m); if (I18N.on() && m.text && m.fr == null) { m.fr = m.text; m.text = I18N.T(m.text, 0, m.who === 'me'); } this.q.push(m); if (!this.busy) this.next(); },
   label(m) {
     if (m.lbl) return m.lbl;
     const c = m.car, d = c && c.drv;
@@ -6118,7 +6451,7 @@ const OTHER_ENG = ['Compris, on regarde ça.', 'Reçu. Reste concentré.', 'On l
 const AI = {
   s: null, busy: 0,
   init() { try { if (window.claude && window.claude.use) window.claude.use('sample').then(x => { AI.s = x; }).catch(() => { }); } catch (e) { } },
-  ok() { return !!AI.s && Game.prefs.ai !== false && !AI.off; },
+  ok() { return !!AI.s && Game.prefs.ai !== false && !AI.off && I18N.fr(); },
   ctx(c) {
     const r = Brain.race, g = Brain.gaps(c), mate = r.cars.find(x => x.team === c.team && x !== c), f1 = x => x == null ? '?' : x.toFixed(1);
     return `Grand Prix : ${gpName(TRACKS[Game.wk.gp])}. Tour ${Math.min(r.laps, c.lapsDone + 1)}/${r.laps}. ${c.drv.name} est P${c.pos}. ` +
@@ -6872,12 +7205,13 @@ const RC_TEXT = {
 };
 function rcText(k, o = {}) { const t = RC_TEXT[k]; const name = o.code ? (DRV[o.code] ? DRV[o.code].name : o.code) : ''; return typeof t === 'function' ? t(k === 'yellow' || k === 'dyellow' ? o.sector : name) : t || ''; }
 function applyFlag(k, o = {}) {
+  if (!Admin.flags()) return; // version publique : drapeaux réservés à la direction de course
   if (!Game.race || Game.race.session !== 'race') return toast('Les drapeaux s\'utilisent pendant la course.');
-  if (Game.remote) { Net.send('flag', { k, o }); rcBanner(rcText(k, o)); return; }
+  if (Game.remote) { Net.send('flag', { k, o, adm: true }); rcBanner(rcText(k, o)); return; }
   Game.race.setFlag(k, o);
 }
 function flagMenu() {
-  const r = Game.race; if (!r) return;
+  const r = Game.race; if (!r || !Admin.flags()) return;
   const drvOpts = r.order.filter(c => !c.dnf).map(c => `<option value="${c.code}">${c.pos}. ${esc(c.drv.name)}</option>`).join('');
   const btn = (k, label, o = '') => `<button class="btn flagbtn" data-k="${k}" ${o}><i class="flg ${FLAG_DEF[k === 'vscend' ? 'green' : k] ? FLAG_DEF[k === 'vscend' ? 'green' : k][0] : 'fl-green'}"></i>${label}</button>`;
   $('#modal-card').innerHTML = `<h3 style="font-size:22px;font-weight:900;font-style:italic;margin-bottom:6px">${ic('flag')} Direction de course</h3>
@@ -7061,13 +7395,14 @@ const Comm = {
   on() { return !!Game.prefs.comm && Game.raf; },
   mount(container) {
     if (!container) return;
-    container.insertAdjacentHTML('beforeend', `<div class="comm" aria-live="polite"><span class="lbl">${ic('comm')} COMMENTAIRE</span><span class="txt"></span></div>`);
+    container.insertAdjacentHTML('beforeend', `<div class="comm" aria-live="polite"><span class="lbl">${ic('comm')} COMMENTAIRE</span><span class="txt" translate="no"></span></div>`);
     this.el = container.querySelector('.comm');
   },
   reset() { this.q = []; this.speaking = false; this.el = null; this.cool = {}; this.nextIdle = 0; this.lead = null; this.lapLead = -1; },
   can(k, s) { const t = Date.now(); if ((this.cool[k] || 0) > t) return false; this.cool[k] = t + s * 1000; return true; },
   say(text, prio = 1) {
     if (!this.on()) return;
+    text = I18N.T(text);
     this.q.push({ text, prio, at: Date.now() });
     this.q.sort((a, b) => b.prio - a.prio);
     if (this.q.length > 3) this.q.length = 3;
@@ -7262,7 +7597,7 @@ const Host = {
       Radio.push({ who: 'eng', car, text: d.text, lbl: 'Ton ingénieur', vr: 'eng', speak: car.isPlayer, fromNet: true });
       if (car.isPlayer) Brain.humanOrder(d.text, car); else Brain.handleManager(d.text, car);
     });
-    Net.set('flag', d => { if (Game.race && d && d.k) Game.race.setFlag(d.k, d.o || {}); });
+    Net.set('flag', d => { if (Game.race && d && d.k && d.adm === true) Game.race.setFlag(d.k, d.o || {}); });
     // course à deux pilotes : position de la 2e voiture, et ses demandes (box, pneus, mode moteur, ERS)
     Net.set('g', d => { const c = this.car2(); if (c && d) c.netIn = { x: d[0] / 100, z: d[1] / 100, h: d[2] / 1000, v: d[3] / 10, thr: d[4] / 100, brk: d[5] / 100, st: d[6] / 100, at: performance.now() }; });
     Net.set('cmd2', d => { const c = this.car2(), r = Game.race; if (!c || !d) return; c.pitReq = !!d.pr; c.pitComp = d.pc || null; if (d.m && MODES.includes(d.m)) c.mode = d.m; if (d.e && d.e !== c.ers && r.setERS) r.setERS(c, d.e); });
@@ -7414,7 +7749,7 @@ function renderMulti() {
         <input id="m-code" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ex : K7QP" style="font-size:28px;font-weight:900;letter-spacing:.3em;text-transform:uppercase;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;width:100%">
         <button class="btn team big" id="m-join">Rejoindre</button></div>
     </div>
-    <p class="muted" style="font-size:13px;margin-top:16px">Une personne est <b>pilote</b> (elle conduit, la course tourne sur son appareil) et l'autre est <b>ingénieur</b> au mur des stands. Tout ce que l'un dit à la radio s'affiche par écrit chez l'autre et y est lu à voix haute si les voix sont activées.<br>Sur claude.ai, ton ami doit avoir accès à cette page (bouton Partager, accès Contributeur ou plus).</p>
+    <p class="muted" style="font-size:13px;margin-top:16px">Une personne est <b>pilote</b> (elle conduit, la course tourne sur son appareil) et l'autre est <b>ingénieur</b> au mur des stands. Tout ce que l'un dit à la radio s'affiche par écrit chez l'autre et y est lu à voix haute si les voix sont activées.${window.claude ? '<br>Sur claude.ai, ton ami doit avoir accès à cette page (bouton Partager, accès Contributeur ou plus).' : ''}</p>
   </div>`;
   $('#m-back').onclick = renderHome;
   $('#m-create').onclick = () => renderSetup('multi');
@@ -7545,7 +7880,7 @@ function startRemote(P) {
   buildWall();
   Game.last = performance.now();
   cancelAnimationFrame(Game.raf); Game.raf = requestAnimationFrame(frame);
-  toast('Tu es au mur des stands. Parle (bouton micro) ou écris à ton pilote.', 4000);
+  toast(Admin.voice() ? 'Tu es au mur des stands. Parle (bouton micro) ou écris à ton pilote.' : 'Tu es au mur des stands. Écris à ton pilote ou utilise les boutons rapides.', 4000);
 }
 // course à deux pilotes : la tablette du 2e pilote pilote sa voiture elle-même
 function startRemoteDriver(P) {
@@ -7740,7 +8075,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V1.2.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V2.0.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7749,7 +8084,7 @@ const UPG = [
   { k: 'aero', n: 'Aérodynamique', d: '−0,05 s au tour par niveau' }, { k: 'engine', n: 'Groupe propulseur', d: '−0,05 s au tour par niveau' },
   { k: 'rel', n: 'Fiabilité', d: 'Moins de risques d\'abandon' }, { k: 'pit', n: 'Équipe des stands', d: '−0,15 s par arrêt et par niveau' },
 ];
-const gpName = d => d.gp === 'Las Vegas' || d.gp === 'Miami' ? 'GP de ' + d.gp : /^[AEIOUÉÂ]/.test(d.gp) ? 'GP d\'' + d.gp : ['Pays-Bas', 'États-Unis'].includes(d.gp) ? 'GP des ' + d.gp : ['Canada', 'Japon', 'Mexique', 'Brésil', 'Qatar', 'Bahreïn'].includes(d.gp) ? 'GP du ' + d.gp : 'GP de ' + d.gp;
+const gpName = d => d.gp === 'Las Vegas' || d.gp === 'Miami' ? 'GP de ' + d.gp : ['Pays-Bas', 'États-Unis'].includes(d.gp) ? 'GP des ' + d.gp : /^[AEIOUÉÂ]/.test(d.gp) ? 'GP d\'' + d.gp : ['Canada', 'Japon', 'Mexique', 'Brésil', 'Qatar', 'Bahreïn'].includes(d.gp) ? 'GP du ' + d.gp : 'GP de ' + d.gp;
 
 const Game = {
   save: null, setup: null, wk: null, race: null, world: null, role: 'manager', team: null, drv: null,
@@ -7782,13 +8117,13 @@ function renderHome() {
   el.innerHTML = `<div class="hero"><div class="hero-in">
     <div class="kicker">Saison 2026 · 24 Grands Prix · 11 écuries · 22 pilotes</div>
     <div class="logo">PADDOCK<span>F1</span></div>
-    <p>Dirige ton écurie depuis le mur des stands ou prends le volant. Radio en voix et par écrit, caméras TV et embarquées, vrais tracés des circuits.</p>
+    <p>Dirige ton écurie depuis le mur des stands ou prends le volant. ${Admin.voice() ? 'Radio en voix et par écrit' : 'Radio par écrit, voix de l\'ingénieur et des pilotes'}, caméras TV et embarquées, vrais tracés des circuits.</p>
     ${s ? `<button class="btn big primary" id="h-cont"><span>Continuer la saison<br><small style="font-weight:600;opacity:.85">${esc(t.name)} · ${s.role === 'manager' ? 'Manager' : 'Pilote ' + esc(DRV[s.drv].last)} · Manche ${Math.min(s.round + 1, 24)}/24</small></span></button>` : ''}
     <button class="btn big ${s ? '' : 'primary'}" id="h-new"><span>Nouvelle saison</span><span></span></button>
     <button class="btn big" id="h-quick"><span>Course rapide</span><span></span></button>
     <button class="btn big" id="h-set"><span>Réglages <small style="font-weight:600;opacity:.8">· voix, qualité graphique</small></span><span></span></button>
     <button class="btn big" id="h-multi"><span>Course à deux <small style="font-weight:600;opacity:.8">· un pilote et un ingénieur</small></span><span></span></button>
-    <p class="note">Clavier : flèches ou ZQSD/WASD pour piloter · V (maintenu) pour parler à la radio · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Pour la radio vocale, autorise le micro (Chrome, Edge ou Safari). Jeu de fan non officiel.</p>
+    <p class="note">${Admin.voice() ? 'Clavier : flèches ou ZQSD/WASD pour piloter · V (maintenu) pour parler à la radio · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Pour la radio vocale, autorise le micro (Chrome, Edge ou Safari). Jeu de fan non officiel.' : 'Clavier : flèches ou ZQSD/WASD pour piloter · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Radio : écris tes messages dans le champ radio. Jeu de fan non officiel.'}</p>
   </div></div>`;
   if (s) $('#h-cont').onclick = () => { setTeamVars(t); renderHub(); };
   $('#h-new').onclick = () => {
@@ -7848,8 +8183,8 @@ function renderSetup(kind) {
     el.innerHTML = `<div class="wrap">
       <div class="topbar"><button class="btn small" id="s-back">Retour</button><h2>${kind === 'career' ? 'Nouvelle saison 2026' : kind === 'multi' ? 'Créer une partie à deux' : 'Course rapide'}</h2></div>
       <div class="section"><h3>Ton rôle</h3><div class="rolecards">
-        <button class="rolecard ${S.role === 'manager' ? 'on' : ''}" data-role="manager"><b>${kind === 'multi' ? 'Je suis l\'ingénieur' : 'Manager / Ingénieur'}</b><span>Au mur des stands : plusieurs écrans (caméras au choix, pneus, carte, télémétrie, météo), stratégie et radio en voix ou par écrit avec tes deux pilotes.</span></button>
-        <button class="rolecard ${S.role === 'pilot' ? 'on' : ''}" data-role="pilot"><b>${kind === 'multi' ? 'Je suis le pilote' : 'Pilote'}</b><span>Au volant : vue cockpit, T-cam, poursuite, TV ou hélico. Tu parles à ton ingénieur uniquement à la voix.</span></button>
+        <button class="rolecard ${S.role === 'manager' ? 'on' : ''}" data-role="manager"><b>${kind === 'multi' ? 'Je suis l\'ingénieur' : 'Manager / Ingénieur'}</b><span>Au mur des stands : plusieurs écrans (caméras au choix, pneus, carte, télémétrie, météo), stratégie et ${Admin.voice() ? 'radio en voix ou par écrit' : 'radio par écrit'} avec tes deux pilotes.</span></button>
+        <button class="rolecard ${S.role === 'pilot' ? 'on' : ''}" data-role="pilot"><b>${kind === 'multi' ? 'Je suis le pilote' : 'Pilote'}</b><span>Au volant : vue cockpit, T-cam, poursuite, TV ou hélico. ${Admin.voice() ? 'Tu parles à ton ingénieur uniquement à la voix.' : 'Tu écris à ton ingénieur dans le champ radio, il te répond à la voix.'}</span></button>
         ${kind === 'quick' ? `<button class="rolecard ${S.role === 'rc' ? 'on' : ''}" data-role="rc"><b>Direction de course</b><span>Tu es le commissaire : drapeaux, pénalités, départ, drapeau rouge… et tu conduis toi-même la safety car quand tu la sors.</span></button>` : ''}
         ${kind === 'multi' ? `<button class="rolecard ${S.role === 'duo' ? 'on' : ''}" data-role="duo"><b>Deux pilotes</b><span>Vous pilotez tous les deux, coéquipiers dans la même écurie. Chacun a son ingénieur à la radio (l'IA).</span></button>` : ''}
       </div></div>
@@ -7865,7 +8200,7 @@ function renderSetup(kind) {
         <div class="opt"><label>Aides au pilotage</label><div class="seg" id="o-as">${ASSISTS.map((x, i) => `<button data-v="${i}" class="${S.assist === i ? 'on' : ''}" title="${x.d}">${x.n}</button>`).join('')}</div></div>` : ''}
         <div class="opt"><label>Voix à la radio</label><div class="seg" id="o-voice"><button data-v="1" class="${p.voice ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.voice ? 'on' : ''}">Texte seul</button></div></div>
         <div class="opt"><label>Qualité graphique</label><div class="seg" id="o-q">${['Basse', 'Moyenne', 'Haute', 'Ultra', '4K'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
-        <div class="opt"><label>Pilotes et ingénieurs aidés par l'IA</label><div class="seg" id="o-iai"><button data-v="1" class="${p.ai !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.ai === false ? 'on' : ''}">Non</button></div></div>
+        ${Admin.on() ? `<div class="opt"><label>Pilotes et ingénieurs aidés par l'IA</label><div class="seg" id="o-iai"><button data-v="1" class="${p.ai !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.ai === false ? 'on' : ''}">Non</button></div></div>` : ''}
         <div class="opt"><label>Radio des autres écuries</label><div class="seg" id="o-oth"><button data-v="1" class="${p.others ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.others ? 'on' : ''}">Non</button></div></div>
       </div></div>
       <div class="stickybar"><button class="btn big primary" id="s-go">${kind === 'career' ? 'Lancer la saison' : kind === 'multi' ? 'Créer la partie' : 'Aller au week-end'}</button></div>
@@ -8149,7 +8484,7 @@ function buildWall() {
       <div class="simspeed" id="w-speed" title="Vitesse de la simulation" ${Game.multi ? 'hidden' : ''}>${[1, 2, 4, 8].map(x => `<button data-v="${x}" class="${x === 1 ? 'on' : ''}">×${x}</button>`).join('')}</div>
       <button class="btn small" id="w-voice" title="Voix radio">${prefs.voice ? 'Voix' : 'Voix coupées'}</button>
       <button class="btn small" id="w-eng" title="Son des moteurs">${ic('car')} ${Game.prefs.sound ? 'Son' : 'Muet'}</button>
-      <button class="btn small" id="w-flags" title="Drapeaux">${ic('flag')} Drapeaux</button>
+      <button class="btn small" id="w-flags" title="Drapeaux" ${Admin.on() ? '' : 'hidden'}>${ic('flag')} Drapeaux</button>
       <button class="btn small" id="w-menu">${ic('pause')} Menu</button>
     </div>
     <div class="wmain">
@@ -8195,6 +8530,7 @@ function buildWall() {
   $('#w-eng').onclick = e => { Game.prefs.sound = !Game.prefs.sound; Store.savePrefs(Game.prefs); e.currentTarget.innerHTML = ic('car') + (Game.prefs.sound ? ' Son' : ' Muet'); Sfx.init(); Game.prefs.sound ? Sfx.engineOn() : Sfx.engineOff(); };
   if (Game.prefs.sound) Sfx.engineOn();
   bindPTT($('#w-ptt'), () => ({ interim: t => Radio.live(t, Game.chan), final: t => { Radio.liveEnd(); managerSend(t); }, end: () => Radio.liveEnd() }));
+  if (!Admin.voice()) $('#w-ptt').hidden = true; // version publique : radio écrite seulement
   show('scr-wall');
   renderTower($('#tower'), true);
 }
@@ -8521,12 +8857,12 @@ function buildCockpit() {
     <div class="hud-btns">
       <button class="ptt round" id="ck-ptt" title="Radio : maintiens (ou touche V) et parle">RADIO</button>
       <div class="tyrepick big" id="ck-tp" hidden>${CK.map(k => `<button data-k="${k}" class="tw" style="--c:${COMP[k].c}">${COMP[k].n}</button>`).join('')}</div>
-      <form id="ck-txt" class="cktxt" hidden><input id="ck-txt-in" placeholder="Radio (micro indisponible) : écris à ton ingénieur…" autocomplete="off" enterkeyhint="send"><button class="btn small team">Envoyer</button></form>
+      <form id="ck-txt" class="cktxt" hidden><input id="ck-txt-in" placeholder="${Admin.voice() ? 'Radio (micro indisponible) : écris à ton ingénieur…' : 'Radio : écris à ton ingénieur…'}" autocomplete="off" enterkeyhint="send"><button class="btn small team">Envoyer</button></form>
       <div class="row">
         <button class="btn small" id="ck-view-btn">${ic('cam')} Vue</button>
         <button class="btn small" id="ck-box">BOX</button>
         <button class="btn small" id="ck-auto" title="Pilote automatique (touche P)">${ic('wheel')} Auto</button>
-        ${quali ? '' : '<button class="btn small" id="ck-flags" title="Drapeaux (touche F)">Drapeaux</button>'}
+        ${quali ? '' : `<button class="btn small" id="ck-flags" title="Drapeaux (touche F)" ${Admin.on() ? '' : 'hidden'}>Drapeaux</button>`}
         <button class="btn small" id="ck-menu">Menu</button>
       </div>
     </div>
@@ -8547,13 +8883,21 @@ function buildCockpit() {
   if ($('#ck-box')) $('#ck-box').onclick = () => { const me_ = Game.race.cars.find(c => c.isPlayer); if (me_.pitReq || Game.race.q) return requestBox(); $('#ck-tp').hidden = !$('#ck-tp').hidden; };
   $$('#ck-tp button').forEach(b => b.onclick = () => { $('#ck-tp').hidden = true; requestBox(b.dataset.k); });
   const showText = () => { const f = $('#ck-txt'); if (f) f.hidden = false; };
-  if (!Mic.Rec || Mic.denied || window.claude) showText();
+  if (!Mic.Rec || Mic.denied || window.claude || !Admin.voice()) showText();
   document.addEventListener('mic-denied', showText);
   $('#ck-txt').addEventListener('submit', e => { e.preventDefault(); const i = $('#ck-txt-in'), v = i.value.trim(); if (!v) return; i.value = ''; i.blur(); Brain.pilotSays(v); });
   $('#ck-txt-in').addEventListener('keydown', e => e.stopPropagation());
   if ($('#ck-qnext')) $('#ck-qnext').onclick = qNext;
   if ($('#ck-go')) $('#ck-go').onclick = () => { const me_ = Game.race.cars.find(c => c.isPlayer); if (Game.race.qualiRelease(me_)) me_.qTold = 1; };
   bindPTT($('#ck-ptt'), () => ({ interim: t => Radio.live(t, me), final: t => { Radio.liveEnd(); Brain.pilotSays(t); }, end: () => Radio.liveEnd() }));
+  if (!Admin.voice()) { // version publique : radio écrite seulement (sur téléphone, le champ s'ouvre avec le bouton Écrire)
+    $('#ck-ptt').hidden = true;
+    const hb = $('#ck-ptt').parentNode, f = $('#ck-txt');
+    hb.classList.add('pub');
+    hb.insertAdjacentHTML('afterbegin', '<button type="button" class="btn small cktxt-tg" id="ck-txt-tg">Écrire</button>');
+    $('#ck-txt-tg').onclick = () => { const o = f.classList.toggle('open'); if (o) setTimeout(() => $('#ck-txt-in').focus(), 30); };
+    f.addEventListener('submit', () => f.classList.remove('open'));
+  }
   $$('.tbtn', el).forEach(b => {
     const k = b.dataset.t;
     const on = e => { e.preventDefault(); Input.touch[k] = 1; b.classList.add('on'); }, off = e => { e.preventDefault(); Input.touch[k] = 0; b.classList.remove('on'); };
@@ -8655,13 +8999,14 @@ function settingsModal(onClose) {
   const p = Game.prefs;
   const draw = () => {
     const vs = Speech.sorted();
-    const nn = Neural.avail() ? Neural.VOICES.filter(x => Neural.have.includes(x.id)) : [];
+    const nn = Neural.avail() && I18N.fr() ? Neural.VOICES.filter(x => Neural.have.includes(x.id)) : [];
     const opts = sel => { const cur = Speech.find(sel); return `<option value="">Automatique (meilleure voix)</option>` + (nn.length ? `<optgroup label="Voix fluides (neuronales)">${nn.map(x => `<option value="nn:${x.id}" ${sel === 'nn:' + x.id ? 'selected' : ''}>${esc(x.n)} (${esc(x.d)})</option>`).join('')}</optgroup><optgroup label="Voix de l'appareil">` : '') + vs.map(v => `<option value="${esc(Speech.key(v))}" ${Speech.same(v, cur) ? 'selected' : ''}>${esc(Speech.label(v))}</option>`).join('') + (nn.length ? '</optgroup>' : ''); };
     const nPrem = vs.filter(v => Speech.tier(v)).length;
-    $('#modal-card').innerHTML = `<h3 style="font-size:22px;font-weight:900;font-style:italic;margin-bottom:12px">Réglages <small class="muted" style="font-size:12px;font-style:normal;font-weight:600">${APP_VER}</small></h3>
+    $('#modal-card').innerHTML = `<h3 style="font-size:22px;font-weight:900;font-style:italic;margin-bottom:12px">Réglages <small class="muted" id="st-ver" style="font-size:12px;font-style:normal;font-weight:600;padding:6px 4px;touch-action:manipulation;-webkit-user-select:none;user-select:none">${APP_VER}</small></h3>
       <div class="opts">
-        <div class="opt"><label>Voix fluides (neuronales)</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${!Neural.avail() ? (Neural.ios() ? '<span class="muted" style="font-size:13px">Pas sur iPad ni iPhone : elles prennent trop de mémoire avec la 3D et faisaient planter le jeu. Prends plutôt les voix Premium ou Améliorées (voir plus bas).</span>' : '<span class="muted" style="font-size:13px">Disponible dans l\'appli installée (site), pas sur claude.ai.</span>') : Neural.have.length ? `<div class="seg" id="st-nn"><button data-v="1" class="${p.neural ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.neural ? 'on' : ''}">Désactivées</button></div><button class="btn small" id="st-nt">Écouter</button>` : !Neural.scanned ? '<span class="muted" style="font-size:13px">Recherche…</span>' : '<span class="muted" style="font-size:13px">Aucune installée</span>'}</div></div>
-        ${Neural.avail() ? Neural.VOICES.map(x => `<div class="opt"><label>${esc(x.n)} <small class="muted" style="font-weight:600">${esc(x.d)}</small></label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${Neural.have.includes(x.id) ? `<span class="muted" style="font-size:13px">Installée</span><button class="btn small" data-nt="${x.id}">Écouter</button>` : Neural.dl === x.id ? `<span class="muted" id="st-np">Téléchargement… ${Math.round(Neural.prog * 100)} %</span>` : `<button class="btn small team" data-nd="${x.id}" ${Neural.dl ? 'disabled' : ''}>Télécharger (≈ ${x.mb} Mo)</button>`}</div></div>`).join('') + `<p class="muted" style="font-size:13px;margin:0">De vraies voix de synthèse neuronale (Piper), calculées sur l'appareil : beaucoup plus naturelles, avec un effet radio pour l'ingénieur et le pilote. Chaque voix se télécharge une seule fois (Wi-Fi conseillé), puis marche sans Internet. Choisis ensuite une voix différente pour l'ingénieur, le pilote et le commentateur dans les listes ci-dessous.${Neural.err ? ' <b style="color:var(--warn)">Échec : ' + esc(Neural.err) + '. Réessaie.</b>' : ''}</p>` : ''}
+        <div class="opt"><label for="st-lang">Langue</label><select id="st-lang" class="btn" translate="no" style="max-width:230px">${I18N.LANGS.map(([c, n]) => `<option value="${c}" lang="${c}" ${I18N.lang === c ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="opt"${I18N.fr() ? '' : ' style="display:none"'}><label>Voix fluides (neuronales)</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${!Neural.avail() ? (Neural.ios() ? '<span class="muted" style="font-size:13px">Pas sur iPad ni iPhone : elles prennent trop de mémoire avec la 3D et faisaient planter le jeu. Prends plutôt les voix Premium ou Améliorées (voir plus bas).</span>' : '<span class="muted" style="font-size:13px">Disponible dans l\'appli installée (site), pas sur claude.ai.</span>') : Neural.have.length ? `<div class="seg" id="st-nn"><button data-v="1" class="${p.neural ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.neural ? 'on' : ''}">Désactivées</button></div><button class="btn small" id="st-nt">Écouter</button>` : !Neural.scanned ? '<span class="muted" style="font-size:13px">Recherche…</span>' : '<span class="muted" style="font-size:13px">Aucune installée</span>'}</div></div>
+        ${Neural.avail() && I18N.fr() ? Neural.VOICES.map(x => `<div class="opt"><label>${esc(x.n)} <small class="muted" style="font-weight:600">${esc(x.d)}</small></label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${Neural.have.includes(x.id) ? `<span class="muted" style="font-size:13px">Installée</span><button class="btn small" data-nt="${x.id}">Écouter</button>` : Neural.dl === x.id ? `<span class="muted" id="st-np">Téléchargement… ${Math.round(Neural.prog * 100)} %</span>` : `<button class="btn small team" data-nd="${x.id}" ${Neural.dl ? 'disabled' : ''}>Télécharger (≈ ${x.mb} Mo)</button>`}</div></div>`).join('') + `<p class="muted" style="font-size:13px;margin:0">De vraies voix de synthèse neuronale (Piper), calculées sur l'appareil : beaucoup plus naturelles, avec un effet radio pour l'ingénieur et le pilote. Chaque voix se télécharge une seule fois (Wi-Fi conseillé), puis marche sans Internet. Choisis ensuite une voix différente pour l'ingénieur, le pilote et le commentateur dans les listes ci-dessous.${Neural.err ? ' <b style="color:var(--warn)">Échec : ' + esc(Neural.err) + '. Réessaie.</b>' : ''}</p>` : ''}
         <div class="opt"><label for="st-ve">Voix de l'ingénieur</label><div style="display:flex;gap:6px;min-width:0"><select id="st-ve" class="btn" style="max-width:230px">${opts(p.voiceEng)}</select><button class="btn small" id="st-vet">Écouter</button></div></div>
         <div class="opt"><label for="st-vd">Voix du pilote</label><div style="display:flex;gap:6px;min-width:0"><select id="st-vd" class="btn" style="max-width:230px">${opts(p.voiceDrv)}</select><button class="btn small" id="st-vdt">Écouter</button></div></div>
         <p class="muted" style="font-size:13px;margin:0">${vs.length ? vs.length + ' voix françaises trouvées' + (nPrem ? ', dont ' + nPrem + ' de qualité (Premium, Améliorée ou Naturelle).' : ', aucune de qualité pour l\'instant.') : 'Aucune voix française trouvée pour l\'instant.'} En « Automatique », le jeu prend la meilleure voix, et une voix différente pour l'ingénieur, les pilotes et le commentateur. Les voix gadgets (Albert, Zarvox, Grandma…) sont cachées. Pour des voix qui ne font plus robot sur iPad : <b>Réglages de l'iPad, Accessibilité, Contenu énoncé, Voix, Français (France)</b>, puis télécharge Thomas en « Améliorée » (voix d'homme, idéale pour l'ingénieur et le commentateur) et Audrey ou Aurélie en « Premium ». Ferme puis rouvre le jeu : elles apparaissent ici avec la mention Premium ou Améliorée.</p>
@@ -8672,25 +9017,35 @@ function settingsModal(onClose) {
         <p class="muted" style="font-size:13px;margin:0">${FullScr.avail() ? 'Oui : la barre du haut (heure, date, Wi-Fi, batterie) et la barre de Safari disparaissent dès que tu appuies sur un bouton du jeu.' : 'Cet appareil ne permet pas de cacher la barre du haut (heure, batterie) depuis une page web. Sur iPad, ouvre le jeu dans Safari (pas depuis l\'icône de l\'écran d\'accueil) pour avoir le plein écran.'}</p>
         <div class="opt"><label>Tour de formation</label><div class="seg" id="st-fm"><button data-v="1" class="${p.formation !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.formation === false ? 'on' : ''}">Non</button></div></div>
         <div class="opt"><label>Cérémonie du podium</label><div class="seg" id="st-pd"><button data-v="1" class="${p.podium !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.podium === false ? 'on' : ''}">Non</button></div></div>
-        <div class="opt"><label>Micro toujours prêt</label><div class="seg" id="st-mk"><button data-v="1" class="${p.micKeep !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.micKeep === false ? 'on' : ''}">Non</button></div></div>
-        <p class="muted" style="font-size:13px;margin:0">Oui : pas de gel quand tu appuies sur le micro. Si les voix sont hachées sur ton iPad, mets Non : les voix sont plus fluides, mais un court gel peut revenir à chaque appui.</p>
         <div class="opt"><label>Voix à la radio</label><div class="seg" id="st-v"><button data-v="1" class="${p.voice ? 'on' : ''}">Activées</button><button data-v="0" class="${!p.voice ? 'on' : ''}">Texte seul</button></div></div>
         <div class="opt"><label>Qualité graphique</label><div class="seg" id="st-q">${['Basse', 'Moyenne', 'Haute', 'Ultra', '4K'].map((x, i) => `<button data-v="${i}" class="${p.quality === i ? 'on' : ''}">${x}</button>`).join('')}</div></div>
         <p class="muted" style="font-size:13px;margin:0">Haute : ombres, herbe, public animé, image nette sur écran Retina. Ultra : ombres plus fines, pleine résolution et plus de décor (iPad récent ou ordinateur). 4K : image calculée en 3840 × 2160 puis affinée à l'écran, ombres très fines (iPad Pro, iPhone récent ou ordinateur puissant). Si l'appareil ralentit, la netteté baisse un peu toute seule. Appliqué à la prochaine course.</p>
-        <div class="opt"><label>Style de piste</label><div class="seg" id="st-ts"><button data-v="model" class="${p.trackStyle !== 'real' ? 'on' : ''}">Modèle importé</button><button data-v="real" class="${p.trackStyle === 'real' ? 'on' : ''}">Classique</button></div></div>
-        <p class="muted" style="font-size:13px;margin:0">Modèle importé : asphalte sombre, lignes blanches, bande violette sur les bords, vibreurs noir et blanc, herbe et gravier de « Cartoon Race Track - Oval » (RCC Design, CC BY 4.0), sur les vrais tracés. Appliqué à la prochaine course.</p>
-        <div class="opt"><label>Décor</label><div class="seg" id="st-dc"><button data-v="kit" class="${p.decor !== 'classic' ? 'on' : ''}">Modèle importé</button><button data-v="classic" class="${p.decor === 'classic' ? 'on' : ''}">Classique</button></div></div>
-        <p class="muted" style="font-size:13px;margin:0">Modèle importé : gradins couverts, murs grillagés, muret des stands, piles de pneus, arbres, lampadaires, panneaux, passerelle, tentes, tour et montgolfières (« Cartoon Race Track - Oval » de RCC Design, Sketchfab, CC BY 4.0), placés le long des vrais tracés. ${Kit.st === 'ready' ? 'Chargé.' : Kit.st === 'loading' ? 'Chargement…' : Kit.st === 'na' ? 'Disponible dans l\'appli installée (site).' : Kit.st === 'off' ? 'Qualité Moyenne ou plus.' : 'Échec du chargement.'}</p>
         <div class="opt"><label>Son des moteurs</label><div class="seg" id="st-s"><button data-v="1" class="${p.sound ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.sound ? 'on' : ''}">Non</button></div></div>
-        <div class="opt"><label>Propriétaire du jeu</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${Lock.owner() ? '<span style="color:var(--ok,#3c3);font-weight:800">Cet appareil</span><button class="btn small" id="st-own0">Oublier</button>' : '<button class="btn small" id="st-own">Cet appareil est à moi</button>'}</div></div>
-        ${Lock.owner() ? `<div class="opt"><label>Jeu pour les autres joueurs</label><div class="seg" id="st-lock"><button data-v="0" class="${Lock.blocked() ? '' : 'on'}">Ouvert</button><button data-v="1" class="${Lock.blocked() ? 'on' : ''}">Bloqué</button></div></div>
-        <div class="opt"><label for="st-lkm">Message affiché aux autres</label><input id="st-lkm" class="btn" maxlength="140" placeholder="Mise à jour en cours…" value="${esc((Lock.st && Lock.st.msg) || '')}" style="max-width:260px;text-align:left"></div>
-        ${Lock.jsonOn ? '<p class="muted" style="font-size:13px;margin:0">Bloqué aussi par le fichier maintenance.json du site.</p>' : ''}` : ''}
         <div class="opt"><label>Dégâts sur les voitures</label><div class="seg" id="st-dmg">${[['0', 'Aucun'], ['1', 'Moyens'], ['2', 'Forts']].map(([v, l]) => `<button data-v="${v}" class="${String(p.damage == null ? 1 : p.damage) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="opt"><label>Incidents aléatoires</label><div class="seg" id="st-inc"><button data-v="1" class="${p.incidents !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.incidents === false ? 'on' : ''}">Non</button></div></div>
         <p class="muted" style="font-size:13px;margin:0">Accidents, casses, crevaisons de temps en temps, avec safety car, VSC ou drapeau rouge décidés par la direction de course.</p>
         <div class="opt"><label>Radio des autres écuries</label><div class="seg" id="st-o"><button data-v="1" class="${p.others ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.others ? 'on' : ''}">Non</button></div></div>
-        <p class="muted" style="font-size:12px;margin:0">Voitures détaillées : ${CarGLB.st === 'ready' ? 'chargées' : CarGLB.st === 'loading' ? 'chargement…' : CarGLB.st === 'na' ? 'disponibles dans l\'appli installée (site)' : CarGLB.st === 'off' ? 'qualité Moyenne ou plus' : 'échec du chargement' + (CarGLB.err ? ' (' + esc(String(CarGLB.err)) + ')' : '')}. Modèle 3D « 2026 Redbull RB22 » par Dave Love (Sketchfab), licence CC BY 4.0, allégé et recoloré pour chaque écurie. Roues « Formula 1 2012 Wheel » par Maxence Leret d'Aubigny (Sketchfab), licence CC BY 4.0. Safety Car « 2019 Mercedes-Benz AMG GTR Safety Car » par OUTPISTON (Sketchfab), licence CC BY-NC-SA 4.0. Grue « crane machine » par Abhijith Sajikumar (Sketchfab), licence CC BY 4.0. Mécaniciens « Car Mechanic Girl 2 » par tech.service.allwe (Sketchfab), licence CC BY 4.0.</p>
+        <p class="muted" style="font-size:12px;margin:0">Voitures détaillées : ${CarGLB.st === 'ready' ? 'chargées' : CarGLB.st === 'loading' ? 'chargement…' : CarGLB.st === 'na' ? 'disponibles dans l\'appli installée (site)' : CarGLB.st === 'off' ? 'qualité Moyenne ou plus' : 'échec du chargement' + (CarGLB.err ? ' (' + esc(String(CarGLB.err)) + ')' : '')}. Modèle 3D « 2026 Redbull RB22 » par Dave Love (Sketchfab), licence CC BY 4.0, allégé et recoloré pour chaque écurie. Roues « Formula 1 2012 Wheel » par Maxence Leret d'Aubigny (Sketchfab), licence CC BY 4.0. Safety Car « 2019 Mercedes-Benz AMG GTR Safety Car » par OUTPISTON (Sketchfab), licence CC BY-NC-SA 4.0. Grue « crane machine » par Abhijith Sajikumar (Sketchfab), licence CC BY 4.0. Mécaniciens « Car Mechanic Girl 2 » par tech.service.allwe (Sketchfab), licence CC BY 4.0. Piste et décor : « Cartoon Race Track - Oval » par RCC Design (Sketchfab), licence CC BY 4.0.</p>
+        ${Admin.on() ? `        <div id="st-adm" style="display:grid;gap:12px;border:1px solid var(--line);border-radius:14px;padding:12px">
+          <h4 style="margin:0;font-size:16px;font-weight:900">Accès réservé</h4>
+          <div class="opt"><label>Radio vocale (micro)</label><div class="seg" id="st-vr"><button data-v="1" class="${Admin.voice() ? 'on' : ''}">Oui</button><button data-v="0" class="${!Admin.voice() ? 'on' : ''}">Non</button></div></div>
+          <p class="muted" style="font-size:13px;margin:0">Oui : bouton micro et touche V pour parler aux pilotes et à l'ingénieur, sur cet appareil seulement. Le public n'a que la radio écrite.</p>
+          <div class="opt"><label>Micro toujours prêt</label><div class="seg" id="st-mk"><button data-v="1" class="${p.micKeep !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.micKeep === false ? 'on' : ''}">Non</button></div></div>
+          <p class="muted" style="font-size:13px;margin:0">Oui : pas de gel quand tu appuies sur le micro. Si les voix sont hachées sur ton iPad, mets Non : les voix sont plus fluides, mais un court gel peut revenir à chaque appui.</p>
+          <div class="opt"><label>Style de piste</label><div class="seg" id="st-ts"><button data-v="model" class="${p.trackStyle !== 'real' ? 'on' : ''}">Modèle importé</button><button data-v="real" class="${p.trackStyle === 'real' ? 'on' : ''}">Classique</button></div></div>
+          <p class="muted" style="font-size:13px;margin:0">Modèle importé : asphalte sombre, lignes blanches, bande violette sur les bords, vibreurs noir et blanc, herbe et gravier de « Cartoon Race Track - Oval » (RCC Design, CC BY 4.0), sur les vrais tracés. Appliqué à la prochaine course.</p>
+          <div class="opt"><label>Décor</label><div class="seg" id="st-dc"><button data-v="kit" class="${p.decor !== 'classic' ? 'on' : ''}">Modèle importé</button><button data-v="classic" class="${p.decor === 'classic' ? 'on' : ''}">Classique</button></div></div>
+          <p class="muted" style="font-size:13px;margin:0">Modèle importé : gradins couverts, murs grillagés, muret des stands, piles de pneus, arbres, lampadaires, panneaux, passerelle, tentes, tour et montgolfières (« Cartoon Race Track - Oval » de RCC Design, Sketchfab, CC BY 4.0), placés le long des vrais tracés. ${Kit.st === 'ready' ? 'Chargé.' : Kit.st === 'loading' ? 'Chargement…' : Kit.st === 'na' ? 'Disponible dans l\'appli installée (site).' : Kit.st === 'off' ? 'Qualité Moyenne ou plus.' : 'Échec du chargement.'}</p>
+          <div class="opt"><label>Pilotes et ingénieurs aidés par l'IA</label><div class="seg" id="st-ai"><button data-v="1" class="${p.ai !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.ai === false ? 'on' : ''}">Non</button></div></div>
+          <p class="muted" style="font-size:13px;margin:0">Réponses radio rédigées par l'IA, seulement quand la page est ouverte sur claude.ai.</p>
+          <div class="opt"><label>Propriétaire du jeu</label><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${Lock.owner() ? '<span style="color:var(--ok,#3c3);font-weight:800">Cet appareil</span><button class="btn small" id="st-own0">Oublier</button>' : '<button class="btn small" id="st-own">Cet appareil est à moi</button>'}</div></div>
+        ${Lock.owner() ? `<div class="opt"><label>Jeu pour les autres joueurs</label><div class="seg" id="st-lock"><button data-v="0" class="${Lock.blocked() ? '' : 'on'}">Ouvert</button><button data-v="1" class="${Lock.blocked() ? 'on' : ''}">Bloqué</button></div></div>
+          <div class="opt"><label for="st-lkm">Message affiché aux autres</label><input id="st-lkm" class="btn" maxlength="140" placeholder="Mise à jour en cours…" value="${esc((Lock.st && Lock.st.msg) || '')}" style="max-width:260px;text-align:left"></div>
+          ${Lock.jsonOn ? '<p class="muted" style="font-size:13px;margin:0">Bloqué aussi par le fichier maintenance.json du site.</p>' : ''}` : ''}
+          ${I18N.fr() ? '' : `<div class="opt"><label>Textes non traduits</label><div style="display:flex;gap:6px;align-items:center"><span class="muted" translate="no">${I18N.missing.size}</span><button class="btn small" id="st-i18m">Copier</button></div></div>`}
+          <button class="btn small" id="st-adm-x">Quitter l'accès réservé</button>
+        </div>
+` : ''}
         <button class="btn primary" id="st-ok">Fermer</button>
       </div>`;
     $$('#modal-card [data-nd]').forEach(b => b.onclick = () => { const id = b.dataset.nd; Neural.download(() => { const el = $('#st-np'); if (el) el.textContent = 'Téléchargement… ' + Math.round(Neural.prog * 100) + ' %'; }, id).then(ok => { if (ok) { p.neural = true; Store.savePrefs(p); toast('Voix ' + Neural.name(id) + ' installée.'); } if ($('#modal').classList.contains('on') && $('#st-ve')) draw(); }); draw(); });
@@ -8716,6 +9071,12 @@ function settingsModal(onClose) {
     seg('st-fm', v => p.formation = v === '1'); seg('st-pd', v => p.podium = v === '1');
     if ($('#st-vc')) { $('#st-vc').onchange = e => { p.voiceComm = e.target.value; if (p.voiceComm.startsWith('nn:') && !p.neural) { p.neural = true; Store.savePrefs(p); draw(); } Store.savePrefs(p); }; $('#st-vct').onclick = () => Speech.test('comm'); }
     seg('st-mk', v => { p.micKeep = v === '1'; if (!p.micKeep && !Mic.gate) Mic.shutdown(); });
+    seg('st-vr', v => Admin.setVoice(v === '1'));
+    seg('st-ai', v => p.ai = v === '1');
+    if ($('#st-adm-x')) $('#st-adm-x').onclick = () => { Admin.lock(); draw(); };
+    $('#st-ver').onclick = () => Admin.tap(draw);
+    $('#st-lang').onchange = e => { const c = e.target.value; e.target.disabled = true; I18N.set(c).then(() => { if ($('#modal').classList.contains('on') && $('#st-lang')) draw(); }); };
+    if ($('#st-i18m')) $('#st-i18m').onclick = () => { const t = [...I18N.missing].join('\n'); try { navigator.clipboard.writeText(t).then(() => toast('Copié.'), () => toast('Copie impossible.')); } catch (e) { toast('Copie impossible.'); } };
     $('#st-ok').onclick = () => { $('#modal').classList.remove('on'); onClose && onClose(); };
   };
   draw();
@@ -8737,7 +9098,7 @@ function pauseMenu() {
       <button class="btn" id="p-voice">${Game.prefs.voice ? ic('mute') + ' Couper les voix' : ic('vol') + ' Activer les voix'}</button>
       ${true ? `<button class="btn" id="p-sound">${Game.prefs.sound ? ic('mute') + ' Couper le moteur' : ic('vol') + ' Son moteur'}</button>` : ''}
       <button class="btn" id="p-quit">${ic('x')} Quitter ${quali ? 'la qualif' : 'la course (non comptée)'}</button>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Radio : ${Game.role === 'pilot' ? 'maintiens le bouton micro ou la touche V et parle. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'parle (bouton micro / V) ou écris. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».'}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Radio : ${!Admin.voice() ? (Game.role === 'pilot' ? 'écris à ton ingénieur dans le champ radio. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'écris à ton pilote ou utilise les boutons rapides. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».') : Game.role === 'pilot' ? 'maintiens le bouton micro ou la touche V et parle. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'parle (bouton micro / V) ou écris. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».'}</p>
     </div>`;
   $('#modal').classList.add('on');
   const close = () => { $('#modal').classList.remove('on'); Game.paused = false; Game.last = performance.now(); };
@@ -8814,7 +9175,7 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.code === 'KeyV') { const b = Game.role === 'pilot' ? $('#ck-ptt') : $('#w-ptt'); if (b && !Mic.gate) b.dispatchEvent(new PointerEvent('pointerdown')); }
   if (Game.role === 'rc') { if (e.code === 'KeyC') rcView(); if (e.code === 'KeyP') rcToggleAuto(); if (e.code === 'Enter') rcStart(); }
-  if (Game.role === 'pilot') { if (e.code === 'KeyC') cycleView(); if (e.code === 'KeyB') requestBox(); if (e.code === 'KeyP') toggleAuto(); if (e.code === 'KeyE') cycleERS(); if (e.code === 'KeyO') useOvertake(); if (e.code === 'KeyF' && Game.race.session === 'race') flagMenu(); if (/^Digit[1-5]$/.test(e.code)) requestBox(CK[+e.code.slice(5) - 1]); }
+  if (Game.role === 'pilot') { if (e.code === 'KeyC') cycleView(); if (e.code === 'KeyB') requestBox(); if (e.code === 'KeyP') toggleAuto(); if (e.code === 'KeyE') cycleERS(); if (e.code === 'KeyO') useOvertake(); if (e.code === 'KeyF' && Game.race.session === 'race' && Admin.on()) flagMenu(); if (/^Digit[1-5]$/.test(e.code)) requestBox(CK[+e.code.slice(5) - 1]); }
   else if (/^Digit[1-4]$/.test(e.code) && !Game.multi) { const v = [1, 2, 4, 8][+e.code.slice(5) - 1]; $(`#w-speed button[data-v="${v}"]`)?.click(); }
 });
 window.addEventListener('keyup', e => { Input.keys[e.code] = false; if (e.code === 'KeyV' && Mic.gate) { Mic.stop(); $$('.ptt.live').forEach(b => b.classList.remove('live')); } });
@@ -9174,6 +9535,7 @@ function updateRCDash() {
   if (Game.prefs.neural) Neural.init();
   if (Game.prefs.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); }
   document.addEventListener('pointerdown', () => Sfx.init(), { passive: true });
+  I18N.init();
   renderHome();
   Lock.start(); // accès réservé pendant la maintenance
   // mise à jour automatique : si une version plus récente est en ligne, on la charge (l'iPad garde sinon l'ancienne en mémoire)
