@@ -175,8 +175,6 @@ table.std td.r, table.std th.r { text-align: right; }
 .asks:empty { display: none; }
 .ask { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; background: color-mix(in srgb, var(--c) 18%, var(--panel)); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 10px; padding: 6px 10px; font-size: 14px; }
 .ask .opts { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
-.cktxt { display: flex; gap: 6px; width: min(380px, 70vw); }
-.cktxt input { flex: 1; min-width: 0; background: rgba(8, 10, 14, .88); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .radiodock { display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; flex-wrap: wrap; }
 .radiodock input { flex: 1; min-width: 140px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
 .ptt { -webkit-touch-callout: none; -webkit-user-select: none; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; background: var(--red); color: #fff; padding: 10px 16px; font-weight: 900; letter-spacing: .04em; user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -316,11 +314,24 @@ table.std td.r, table.std th.r { text-align: right; }
 .has-touch .hud-btns { left: auto; right: max(10px, env(safe-area-inset-right)); bottom: auto; top: 22%; display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
 .has-touch .hud-btns .row { flex-wrap: nowrap; }
 .has-touch .minimap { display: none; }
-.cktxt-tg { display: none; }
+/* Menu radio du pilote : messages tout prêts, s'ouvre par-dessus la piste sans couvrir les zones de direction et de pédales */
+.hud-btns #ck-radio[aria-expanded="true"] { box-shadow: inset 0 0 0 2px #fff; }
+.rmenu { position: absolute; left: max(10px, env(safe-area-inset-left)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px); width: min(640px, calc(100% - 20px)); max-height: calc(100% - 140px); overflow-y: auto; overscroll-behavior: contain; z-index: 9; background: rgba(8, 10, 14, .92); border: 1px solid var(--line); border-top: 3px solid var(--team, var(--red)); border-radius: 12px; padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); }
+.rmenu[hidden] { display: none; }
+.rm-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 6px; }
+.rm-head b { font-size: 15px; font-weight: 900; letter-spacing: .04em; text-transform: uppercase; }
+.rm-head span { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+.rm-g { display: grid; gap: 5px; align-content: start; min-width: 0; }
+.rm-g i { font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 2px; }
+.rmenu .rm-g .btn { text-align: left; white-space: normal; line-height: 1.2; min-height: 44px; font-size: 14px; padding: 6px 10px; text-transform: none; letter-spacing: 0; background: linear-gradient(180deg, rgba(26, 33, 49, .95), rgba(18, 24, 38, .95)); overflow-wrap: break-word; }
+.rmenu .rm-g .btn:active { background: var(--team, var(--red)); color: var(--team-ink, #fff); }
+.has-touch .rmenu { left: 50%; transform: translateX(-50%); bottom: auto; top: calc(22% + 46px); width: min(620px, calc(100% - 2 * (clamp(76px, 13vw, 150px) + 34px))); max-height: calc(78% - 70px - clamp(90px, 30vh, 220px)); }
 @media (max-height: 560px) {
-  .has-touch .hud-btns.pub .cktxt-tg { display: inline-flex; }
-  .has-touch .hud-btns.pub .cktxt:not(.open) { display: none; }
-  .has-touch .hud-btns.pub .cktxt.open { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(520px, 76vw); z-index: 40; }
+  .has-touch .rmenu { left: max(8px, env(safe-area-inset-left)); transform: none; top: 6px; width: min(640px, calc(100% - 1.5 * clamp(76px, 13vw, 150px) - 62px)); max-height: calc(100% - 30vh - 26px); padding: 6px; }
+  .has-touch .rm-head { display: none; }
+  .has-touch .rm-grid { gap: 6px; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+  .has-touch .rmenu .rm-g .btn { min-height: 38px; font-size: 12.5px; padding: 5px 8px; }
 }
 @media (max-height: 560px) {
   .hud-tower { width: 150px; }
@@ -332,7 +343,9 @@ table.std td.r, table.std th.r { text-align: right; }
   .mirror { display: none !important; }
   .dash { transform: translateX(-50%) scale(.72); transform-origin: bottom center; bottom: 4px; }
   .ptt.round { width: 58px; height: 58px; font-size: 22px; }
-  .has-touch .hud-btns { top: 34%; }
+  /* téléphone : barre en bas au centre, entre les zones de direction et de pédales, au-dessus du tableau de bord */
+  .has-touch .hud-btns { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: calc(max(4px, env(safe-area-inset-bottom)) + 56px); flex-direction: column; align-items: center; gap: 6px; }
+  .has-touch .hud-btns .row { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 4 * clamp(76px, 13vw, 150px) - 64px); }
   .lights { top: 30%; }
   .tbtn[data-t="t"] { height: 34vh; } .tbtn { height: 30vh; font-size: 20px; }
   .lights i { width: 22px; height: 22px; }
@@ -6221,13 +6234,18 @@ const Admin = {
   setVoice(v) { this.memV = !!v; try { if (v) localStorage.setItem('pf1-vradio', '1'); else localStorage.removeItem('pf1-vradio'); } catch (e) { } if (!v && typeof Mic !== 'undefined') Mic.shutdown(); this.sync(); },
   // drapeaux : direction de course pour tous, sinon seulement sur un appareil déverrouillé
   flags() { return (typeof Game !== 'undefined' && Game.role === 'rc') || this.on(); },
-  // course en cours : bouton micro, champ radio écrit et boutons Drapeaux suivent tout de suite l'option
+  // course en cours : bouton micro, bouton Auto (pilote automatique) et boutons Drapeaux suivent tout de suite l'option
   sync() {
-    const v = this.voice(), w = document.getElementById('w-ptt'), c = document.getElementById('ck-ptt'), f = document.getElementById('ck-txt');
+    const v = this.voice(), w = document.getElementById('w-ptt'), c = document.getElementById('ck-ptt');
     if (w) w.hidden = !v;
-    if (c) { c.hidden = !v; if (!v && f) f.hidden = false; }
+    if (c) c.hidden = !v;
     const a = this.on();
-    for (const id of ['w-flags', 'ck-flags']) { const b = document.getElementById(id); if (b) b.hidden = !a; }
+    for (const id of ['w-flags', 'ck-flags', 'ck-auto']) { const b = document.getElementById(id); if (b) b.hidden = !a; }
+    // reverrouillé en plein pilote automatique : le joueur reprend le volant
+    if (!a && typeof Game !== 'undefined' && Game.role === 'pilot' && Game.race && Game.race.cars) {
+      const me = Game.race.cars.find(x => x.isPlayer);
+      if (me && !me.manual && !me.autoPit && !me.pit && !me.dnf && !me.fin && !Game.duoGuest && Game.race.phase !== 'formation' && document.getElementById('ck-auto') && typeof toggleAuto === 'function') toggleAuto();
+    }
   },
   async check(code) {
     try {
@@ -6273,7 +6291,7 @@ const Mic = {
   // ou fermer l'écoute. Plus de bascule audio à chaque appui → plus de gel ni d'attente.
   isIOS: /iP(ad|hone|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), everWorked: false, starting: false,
   rec: null, running: false, gate: false, on: false, keep: false, denied: false, results: null, base: 0, h: null, relT: 0,
-  deny() { this.denied = true; toast('Micro indisponible ici : écris ton message dans le champ radio.', 4000); document.dispatchEvent(new Event('mic-denied')); },
+  deny() { this.denied = true; toast(typeof Game !== 'undefined' && Game.role === 'pilot' ? 'Micro indisponible ici : choisis ton message dans le menu Radio.' : 'Micro indisponible ici : écris ton message dans le champ radio.', 4000); document.dispatchEvent(new Event('mic-denied')); },
   ensure() {
     if (this.running) return true;
     if (!Admin.voice()) return false; // version publique : jamais de micro
@@ -8075,7 +8093,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V2.0.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V2.1.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -8123,7 +8141,7 @@ function renderHome() {
     <button class="btn big" id="h-quick"><span>Course rapide</span><span></span></button>
     <button class="btn big" id="h-set"><span>Réglages <small style="font-weight:600;opacity:.8">· voix, qualité graphique</small></span><span></span></button>
     <button class="btn big" id="h-multi"><span>Course à deux <small style="font-weight:600;opacity:.8">· un pilote et un ingénieur</small></span><span></span></button>
-    <p class="note">${Admin.voice() ? 'Clavier : flèches ou ZQSD/WASD pour piloter · V (maintenu) pour parler à la radio · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Pour la radio vocale, autorise le micro (Chrome, Edge ou Safari). Jeu de fan non officiel.' : 'Clavier : flèches ou ZQSD/WASD pour piloter · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Radio : écris tes messages dans le champ radio. Jeu de fan non officiel.'}</p>
+    <p class="note">${Admin.voice() ? 'Clavier : flèches ou ZQSD/WASD pour piloter · V (maintenu) pour parler à la radio · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Pour la radio vocale, autorise le micro (Chrome, Edge ou Safari). Jeu de fan non officiel.' : 'Clavier : flèches ou ZQSD/WASD pour piloter · T pour les messages radio · C pour changer de caméra · B pour demander le box · Échap pour la pause. Manette et écran tactile pris en charge.<br>Radio : au volant, choisis tes messages dans le menu Radio ; au mur des stands, écris à tes pilotes. Jeu de fan non officiel.'}</p>
   </div></div>`;
   if (s) $('#h-cont').onclick = () => { setTeamVars(t); renderHub(); };
   $('#h-new').onclick = () => {
@@ -8184,7 +8202,7 @@ function renderSetup(kind) {
       <div class="topbar"><button class="btn small" id="s-back">Retour</button><h2>${kind === 'career' ? 'Nouvelle saison 2026' : kind === 'multi' ? 'Créer une partie à deux' : 'Course rapide'}</h2></div>
       <div class="section"><h3>Ton rôle</h3><div class="rolecards">
         <button class="rolecard ${S.role === 'manager' ? 'on' : ''}" data-role="manager"><b>${kind === 'multi' ? 'Je suis l\'ingénieur' : 'Manager / Ingénieur'}</b><span>Au mur des stands : plusieurs écrans (caméras au choix, pneus, carte, télémétrie, météo), stratégie et ${Admin.voice() ? 'radio en voix ou par écrit' : 'radio par écrit'} avec tes deux pilotes.</span></button>
-        <button class="rolecard ${S.role === 'pilot' ? 'on' : ''}" data-role="pilot"><b>${kind === 'multi' ? 'Je suis le pilote' : 'Pilote'}</b><span>Au volant : vue cockpit, T-cam, poursuite, TV ou hélico. ${Admin.voice() ? 'Tu parles à ton ingénieur uniquement à la voix.' : 'Tu écris à ton ingénieur dans le champ radio, il te répond à la voix.'}</span></button>
+        <button class="rolecard ${S.role === 'pilot' ? 'on' : ''}" data-role="pilot"><b>${kind === 'multi' ? 'Je suis le pilote' : 'Pilote'}</b><span>Au volant : vue cockpit, T-cam, poursuite, TV ou hélico. ${Admin.voice() ? 'Tu parles à ton ingénieur à la voix ou avec le menu Radio.' : 'Tu choisis tes messages radio dans un menu, ton ingénieur te répond à la voix.'}</span></button>
         ${kind === 'quick' ? `<button class="rolecard ${S.role === 'rc' ? 'on' : ''}" data-role="rc"><b>Direction de course</b><span>Tu es le commissaire : drapeaux, pénalités, départ, drapeau rouge… et tu conduis toi-même la safety car quand tu la sors.</span></button>` : ''}
         ${kind === 'multi' ? `<button class="rolecard ${S.role === 'duo' ? 'on' : ''}" data-role="duo"><b>Deux pilotes</b><span>Vous pilotez tous les deux, coéquipiers dans la même écurie. Chacun a son ingénieur à la radio (l'IA).</span></button>` : ''}
       </div></div>
@@ -8857,15 +8875,16 @@ function buildCockpit() {
     <div class="hud-btns">
       <button class="ptt round" id="ck-ptt" title="Radio : maintiens (ou touche V) et parle">RADIO</button>
       <div class="tyrepick big" id="ck-tp" hidden>${CK.map(k => `<button data-k="${k}" class="tw" style="--c:${COMP[k].c}">${COMP[k].n}</button>`).join('')}</div>
-      <form id="ck-txt" class="cktxt" hidden><input id="ck-txt-in" placeholder="${Admin.voice() ? 'Radio (micro indisponible) : écris à ton ingénieur…' : 'Radio : écris à ton ingénieur…'}" autocomplete="off" enterkeyhint="send"><button class="btn small team">Envoyer</button></form>
       <div class="row">
         <button class="btn small" id="ck-view-btn">${ic('cam')} Vue</button>
         <button class="btn small" id="ck-box">BOX</button>
-        <button class="btn small" id="ck-auto" title="Pilote automatique (touche P)">${ic('wheel')} Auto</button>
+        <button class="btn small team" id="ck-radio" title="Messages radio à ton ingénieur (touche T)" aria-expanded="false" aria-controls="ck-rm">Radio</button>
+        <button class="btn small" id="ck-auto" title="Pilote automatique (touche P)" ${Admin.on() ? '' : 'hidden'}>${ic('wheel')} Auto</button>
         ${quali ? '' : `<button class="btn small" id="ck-flags" title="Drapeaux (touche F)" ${Admin.on() ? '' : 'hidden'}>Drapeaux</button>`}
         <button class="btn small" id="ck-menu">Menu</button>
       </div>
     </div>
+    <div class="rmenu" id="ck-rm" hidden></div>
     ${!quali && r.phase === 'formation' ? `<button class="btn small skipf" id="ck-skipf">${ic('ff')} Passer le tour de formation</button>` : ''}
     ${quali ? `<button class="btn primary big qgo" id="ck-go" hidden>${ic('garage')} SORTIR EN PISTE</button><button class="btn primary big qgo" id="ck-qnext" hidden>${ic('ff')} <span></span></button>` : ''}
     <div class="touch"><div class="ersfab"><button class="rbtn" id="ck-ersb2" aria-label="Mode ERS">${ic('bolt')}<span>NORMAL</span></button><button class="rbtn ovt" id="ck-ovt2" aria-label="Overtake" disabled>OVT</button></div><div class="tbtn" data-t="l">GAUCHE</div><div class="tbtn" data-t="r">DROITE</div><div class="tbtn lbk" data-t="lb" aria-label="Regarder derrière">${ic('cam')}<span>ARRIÈRE</span></div><div class="tbtn" data-t="b" aria-label="Frein">FREIN</div><div class="tbtn" data-t="t" aria-label="Accélérateur">GAZ</div></div>`;
@@ -8882,22 +8901,12 @@ function buildCockpit() {
   if ($('#ck-flags')) $('#ck-flags').onclick = flagMenu;
   if ($('#ck-box')) $('#ck-box').onclick = () => { const me_ = Game.race.cars.find(c => c.isPlayer); if (me_.pitReq || Game.race.q) return requestBox(); $('#ck-tp').hidden = !$('#ck-tp').hidden; };
   $$('#ck-tp button').forEach(b => b.onclick = () => { $('#ck-tp').hidden = true; requestBox(b.dataset.k); });
-  const showText = () => { const f = $('#ck-txt'); if (f) f.hidden = false; };
-  if (!Mic.Rec || Mic.denied || window.claude || !Admin.voice()) showText();
-  document.addEventListener('mic-denied', showText);
-  $('#ck-txt').addEventListener('submit', e => { e.preventDefault(); const i = $('#ck-txt-in'), v = i.value.trim(); if (!v) return; i.value = ''; i.blur(); Brain.pilotSays(v); });
-  $('#ck-txt-in').addEventListener('keydown', e => e.stopPropagation());
+  // un seul basculement par appui : le toucher déclenche déjà le clic (voir init), on ignore le clic natif qui pourrait suivre
+  $('#ck-radio').onclick = e => { const n = performance.now(); if (!e.isTrusted) ckRadio.syn = n; else if (n - (ckRadio.syn || 0) < 1500) return; ckRadio(); };
   if ($('#ck-qnext')) $('#ck-qnext').onclick = qNext;
   if ($('#ck-go')) $('#ck-go').onclick = () => { const me_ = Game.race.cars.find(c => c.isPlayer); if (Game.race.qualiRelease(me_)) me_.qTold = 1; };
   bindPTT($('#ck-ptt'), () => ({ interim: t => Radio.live(t, me), final: t => { Radio.liveEnd(); Brain.pilotSays(t); }, end: () => Radio.liveEnd() }));
-  if (!Admin.voice()) { // version publique : radio écrite seulement (sur téléphone, le champ s'ouvre avec le bouton Écrire)
-    $('#ck-ptt').hidden = true;
-    const hb = $('#ck-ptt').parentNode, f = $('#ck-txt');
-    hb.classList.add('pub');
-    hb.insertAdjacentHTML('afterbegin', '<button type="button" class="btn small cktxt-tg" id="ck-txt-tg">Écrire</button>');
-    $('#ck-txt-tg').onclick = () => { const o = f.classList.toggle('open'); if (o) setTimeout(() => $('#ck-txt-in').focus(), 30); };
-    f.addEventListener('submit', () => f.classList.remove('open'));
-  }
+  if (!Admin.voice()) $('#ck-ptt').hidden = true; // micro : accès réservé seulement, le public a le menu Radio
   $$('.tbtn', el).forEach(b => {
     const k = b.dataset.t;
     const on = e => { e.preventDefault(); Input.touch[k] = 1; b.classList.add('on'); }, off = e => { e.preventDefault(); Input.touch[k] = 0; b.classList.remove('on'); };
@@ -8909,6 +8918,42 @@ function buildCockpit() {
   if (Game.prefs.sound) Sfx.engineOn();
   if (!quali && r.phase !== 'formation') Brain.eng(me, `Bienvenue au ${gpName(def)}. ${wkWeatherLine()} Concentre-toi sur les feux.`);
 }
+/* Menu Radio du pilote : chaque choix envoie la phrase française à l'ingénieur (Brain.pilotSays),
+   le menu et le journal radio l'affichent traduite. Ne met pas la course en pause. */
+const CK_RADIO = {
+  race: [
+    ['Stands', ['Box ce tour !', 'Je reste en piste', 'Quelle stratégie ?']],
+    ['Infos course', ['Écart devant et derrière ?', 'Quelle est ma position ?', 'Combien de tours restants ?']],
+    ['Ma voiture', ['Comment sont mes pneus ?', 'Des dégâts sur la voiture ?', 'Niveau de batterie ?', 'Comment est mon rythme ?']],
+    ['En piste', ['Météo : il va pleuvoir ?', 'Il me bloque, c\'est dangereux !', 'J\'attaque !', 'Je gère, je lève le pied']],
+  ],
+  quali: [
+    ['Séance', ['Combien de temps reste-t-il ?', 'Quelle est ma position ?', 'Mon meilleur chrono ?', 'Quel est le plan ?']],
+    ['En piste', ['Il y a du trafic devant ?', 'Mes pneus sont-ils chauds ?', 'Niveau de batterie ?']],
+    ['Garage', ['Quand dois-je y aller ?', 'Je rentre au garage']],
+  ],
+};
+function ckRadio(on) {
+  const m = $('#ck-rm'), b = $('#ck-radio'), r = Game.race; if (!m || !r) return;
+  if (on === undefined) on = m.hidden;
+  if (on) {
+    const me = r.cars.find(c => c.isPlayer), q = !!r.q, gar = q && me && me.qPhase === 'garage';
+    const G = (q ? CK_RADIO.quali : CK_RADIO.race).map(([h, L]) => [h, L.filter(t => !q || (t === 'Quand dois-je y aller ?' ? gar : t === 'Je rentre au garage' ? !gar : true))]).filter(g => g[1].length);
+    m.innerHTML = `<div class="rm-head"><b>Radio</b><span>Ton ingénieur te répond à la voix</span><button type="button" class="btn small" id="ck-rm-x">Fermer</button></div>
+      <div class="rm-grid">${G.map(([h, L]) => `<div class="rm-g"><i>${h}</i>${L.map(t => `<button type="button" class="btn small" data-m="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}</div>`;
+    $('#ck-rm-x').onclick = () => ckRadio(false);
+    $$('[data-m]', m).forEach(x => x.onclick = () => { ckRadio(false); Brain.pilotSays(x.dataset.m); });
+    m.scrollTop = 0;
+  }
+  m.hidden = !on;
+  if (b) b.setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+// un appui ailleurs ferme le menu (sauf sur les commandes tactiles : on continue de piloter menu ouvert)
+document.addEventListener('pointerdown', e => {
+  const m = document.getElementById('ck-rm'); if (!m || m.hidden) return;
+  const t = e.target; if (t && t.closest && t.closest('#ck-rm, #ck-radio, .touch, .tbtn, .rbtn')) return;
+  ckRadio(false);
+}, true);
 function wkWeatherLine() { const s = Game.wk.weather.segs[0]; return !s ? 'Course au sec prévue.' : s.from < 0 ? 'La piste est mouillée.' : `Pluie possible vers le tour ${Math.max(1, Math.round(s.from))}.`; }
 function cycleERS() {
   const r = Game.race, me = r.cars.find(c => c.isPlayer); if (!me) return;
@@ -8930,6 +8975,7 @@ function requestBox(k) {
 }
 function toggleAuto() {
   const r = Game.race, me = r.cars.find(c => c.isPlayer); if (!me || me.autoPit) return;
+  if (!Admin.on() && me.manual) return; // pilote automatique : accès réservé (le public peut seulement reprendre la main)
   if (Game.duoGuest) return toast('Pilote automatique indisponible pour le 2e pilote', 1800);
   if (me.manual) { me.manual = false; me.dVel = 0; toast('Pilote automatique activé (P pour reprendre la main)'); }
   else { me.manual = true; me.ps = mod(me.dist, r.T.L); toast('À toi de piloter !'); }
@@ -9029,7 +9075,7 @@ function settingsModal(onClose) {
         ${Admin.on() ? `        <div id="st-adm" style="display:grid;gap:12px;border:1px solid var(--line);border-radius:14px;padding:12px">
           <h4 style="margin:0;font-size:16px;font-weight:900">Accès réservé</h4>
           <div class="opt"><label>Radio vocale (micro)</label><div class="seg" id="st-vr"><button data-v="1" class="${Admin.voice() ? 'on' : ''}">Oui</button><button data-v="0" class="${!Admin.voice() ? 'on' : ''}">Non</button></div></div>
-          <p class="muted" style="font-size:13px;margin:0">Oui : bouton micro et touche V pour parler aux pilotes et à l'ingénieur, sur cet appareil seulement. Le public n'a que la radio écrite.</p>
+          <p class="muted" style="font-size:13px;margin:0">Oui : bouton micro et touche V pour parler aux pilotes et à l'ingénieur, sur cet appareil seulement. Le public a le menu Radio au volant et la radio écrite au mur des stands.</p>
           <div class="opt"><label>Micro toujours prêt</label><div class="seg" id="st-mk"><button data-v="1" class="${p.micKeep !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.micKeep === false ? 'on' : ''}">Non</button></div></div>
           <p class="muted" style="font-size:13px;margin:0">Oui : pas de gel quand tu appuies sur le micro. Si les voix sont hachées sur ton iPad, mets Non : les voix sont plus fluides, mais un court gel peut revenir à chaque appui.</p>
           <div class="opt"><label>Style de piste</label><div class="seg" id="st-ts"><button data-v="model" class="${p.trackStyle !== 'real' ? 'on' : ''}">Modèle importé</button><button data-v="real" class="${p.trackStyle === 'real' ? 'on' : ''}">Classique</button></div></div>
@@ -9098,7 +9144,7 @@ function pauseMenu() {
       <button class="btn" id="p-voice">${Game.prefs.voice ? ic('mute') + ' Couper les voix' : ic('vol') + ' Activer les voix'}</button>
       ${true ? `<button class="btn" id="p-sound">${Game.prefs.sound ? ic('mute') + ' Couper le moteur' : ic('vol') + ' Son moteur'}</button>` : ''}
       <button class="btn" id="p-quit">${ic('x')} Quitter ${quali ? 'la qualif' : 'la course (non comptée)'}</button>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Radio : ${!Admin.voice() ? (Game.role === 'pilot' ? 'écris à ton ingénieur dans le champ radio. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'écris à ton pilote ou utilise les boutons rapides. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».') : Game.role === 'pilot' ? 'maintiens le bouton micro ou la touche V et parle. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'parle (bouton micro / V) ou écris. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».'}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Radio : ${!Admin.voice() ? (Game.role === 'pilot' ? 'touche le bouton Radio (ou la touche T) et choisis ton message : box, écarts, pneus, météo, stratégie… Ton ingénieur te répond à la voix.' : 'écris à ton pilote ou utilise les boutons rapides. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».') : Game.role === 'pilot' ? 'maintiens le bouton micro ou la touche V et parle. Ex : « quel est l\'écart ? », « je rentre aux stands », « comment sont mes pneus ? »' : 'parle (bouton micro / V) ou écris. Ex : « box, mets des durs », « pousse », « économise les pneus », « laisse passer ton coéquipier ».'}</p>
     </div>`;
   $('#modal').classList.add('on');
   const close = () => { $('#modal').classList.remove('on'); Game.paused = false; Game.last = performance.now(); };
@@ -9171,11 +9217,12 @@ window.addEventListener('keydown', e => {
   if (/^Arrow/.test(e.code)) e.preventDefault();
   if (Game.cine) { if (e.code === 'Escape' || e.code === 'Enter') Game.cine.end(); return; }
   if (e.code === 'Enter' && Game.race && Game.race.q && Game.race.q.state === 'break') qNext();
+  if (e.code === 'Escape' && !$('#modal').classList.contains('on') && $('#ck-rm') && !$('#ck-rm').hidden) { ckRadio(false); return; }
   if (e.code === 'Escape') { $('#modal').classList.contains('on') ? $('#p-res')?.click() : pauseMenu(); }
   if (e.repeat) return;
   if (e.code === 'KeyV') { const b = Game.role === 'pilot' ? $('#ck-ptt') : $('#w-ptt'); if (b && !Mic.gate) b.dispatchEvent(new PointerEvent('pointerdown')); }
   if (Game.role === 'rc') { if (e.code === 'KeyC') rcView(); if (e.code === 'KeyP') rcToggleAuto(); if (e.code === 'Enter') rcStart(); }
-  if (Game.role === 'pilot') { if (e.code === 'KeyC') cycleView(); if (e.code === 'KeyB') requestBox(); if (e.code === 'KeyP') toggleAuto(); if (e.code === 'KeyE') cycleERS(); if (e.code === 'KeyO') useOvertake(); if (e.code === 'KeyF' && Game.race.session === 'race' && Admin.on()) flagMenu(); if (/^Digit[1-5]$/.test(e.code)) requestBox(CK[+e.code.slice(5) - 1]); }
+  if (Game.role === 'pilot') { if (e.code === 'KeyC') cycleView(); if (e.code === 'KeyB') requestBox(); if (e.code === 'KeyP' && Admin.on()) toggleAuto(); if (e.code === 'KeyT') ckRadio(); if (e.code === 'KeyE') cycleERS(); if (e.code === 'KeyO') useOvertake(); if (e.code === 'KeyF' && Game.race.session === 'race' && Admin.on()) flagMenu(); if (/^Digit[1-5]$/.test(e.code)) requestBox(CK[+e.code.slice(5) - 1]); }
   else if (/^Digit[1-4]$/.test(e.code) && !Game.multi) { const v = [1, 2, 4, 8][+e.code.slice(5) - 1]; $(`#w-speed button[data-v="${v}"]`)?.click(); }
 });
 window.addEventListener('keyup', e => { Input.keys[e.code] = false; if (e.code === 'KeyV' && Mic.gate) { Mic.stop(); $$('.ptt.live').forEach(b => b.classList.remove('live')); } });
