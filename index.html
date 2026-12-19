@@ -276,6 +276,9 @@ table.std td.r, table.std th.r { text-align: right; }
 
 /* ---------- Pilote (HUD plein écran) ---------- */
 #scr-cockpit .view { position: absolute; inset: 0; }
+#scr-cockpit.ckpov .dash { transform: translateX(-50%) scale(.62); transform-origin: bottom center; bottom: max(4px, env(safe-area-inset-bottom)); background: rgba(8, 11, 20, .55); }
+#scr-cockpit.ckpov .tbtn { background: rgba(18, 24, 38, .16); border-color: rgba(143, 184, 255, .22); color: rgba(255, 255, 255, .6); }
+@media (max-height: 560px) { #scr-cockpit.ckpov .dash { display: none; } #scr-cockpit.ckpov .hud-tower { opacity: .82; } }
 .hud-tower { position: absolute; top: calc(var(--sat) + 10px); left: 10px; width: 190px; background: rgba(8, 10, 14, .82); border-radius: 6px; overflow: hidden; font-size: 13px; }
 .hud-tower .tower-head { padding: 4px 8px; font-size: 13px; }
 .hud-tower .trow { grid-template-columns: 18px 14px 10px 34px 0 1fr 16px; gap: 5px; padding: 1px 6px; font-size: 12.5px; }
@@ -1033,6 +1036,19 @@ function arcF(T, i, d1, d2) {
   // on prend le cas le plus défavorable des deux voitures (la plus proche de la corde)
   const k = T.kg[i]; return clamp(Math.min(1 - k * d1, 1 - k * d2), .5, 1.5);
 }
+// contact entre deux voitures : rectangles orientés de 5,6 x 2,0 m (axes séparateurs, caps des deux voitures).
+// o.gap : écart signé (< 0 : profondeur d'interpénétration), o.nx/o.nz : normale de a vers b
+function carSAT(ax, az, ah, bx, bz, bh, o) {
+  const sa = Math.sin(ah), ca = Math.cos(ah), sb = Math.sin(bh), cb = Math.cos(bh), dx = bx - ax, dz = bz - az;
+  let best = -1e9, nx = 0, nz = 1;
+  for (let k = 0; k < 4; k++) {
+    const ux = k === 0 ? sa : k === 1 ? ca : k === 2 ? sb : cb, uz = k === 0 ? ca : k === 1 ? -sa : k === 2 ? cb : -sb;
+    const ext = 2.8 * Math.abs(sa * ux + ca * uz) + Math.abs(ca * ux - sa * uz) + 2.8 * Math.abs(sb * ux + cb * uz) + Math.abs(cb * ux - sb * uz);
+    const pr = dx * ux + dz * uz, g = Math.abs(pr) - ext;
+    if (g > best) { best = g; nx = pr >= 0 ? ux : -ux; nz = pr >= 0 ? uz : -uz; }
+  }
+  o.gap = best; o.nx = nx; o.nz = nz; return o;
+}
 function trackPoint(T, s, d, out) {
   const f = mod(s, T.L) / T.ds, i = Math.floor(f) % T.N, j = (i + 1) % T.N, u = f - Math.floor(f);
   // B-spline cubique (C2) sur des points de contrôle calculés une fois : position, direction ET courbure continues.
@@ -1583,7 +1599,7 @@ class Race {
       for (let q = 0; q < 4; q++) c.temps[q] += ((weave ? 88 : 80) - c.temps[q]) * Math.min(1, dt * .08);
       Drive.step(c, dt, false, false, c.v < .5 ? 0 : null);
     });
-    const me = this.cars.find(c => c.isPlayer && c.manual); if (me) this.playerCollide(me);
+    const me = this.cars.find(c => c.isPlayer && c.manual); if (me) this.playerCollide(me, dt);
     if (this.cars.every(c => c.formDone || c.dnf) || this.fT > T.T0 * 3.5) this.endFormation();
   }
   // le joueur pilote lui-même son tour de formation : vitesse limitée, pas de dépassement, il s'arrête sur son emplacement
@@ -1665,13 +1681,13 @@ class Race {
       else this.aiStep(c, dt, act, n);
       this.common(c, dt);
     }
-    // collisions du joueur
-    const me = this.cars.find(c => c.isPlayer);
-    if (me && me.manual) this.playerCollide(me);
+    // contacts entre voitures (joueur et ordinateur)
+    this.carContacts(dt);
 
     // classement
     for (const c of this.cars) c.rank = this.q ? this.qRank(c) : c.fin ? c.rankFin : c.dnf ? -1e9 + c.dist : c.dist;
     this.order = this.cars.slice().sort((a, b) => b.rank - a.rank);
+    if (!this.q) for (let i = 0; i + 1 < this.order.length; i++) { const a = this.order[i], b = this.order[i + 1]; if (b.pos && a.pos > b.pos && !a.fin && !b.fin && !a.dnf && !b.dnf && a.rank - b.rank < .3) { this.order[i] = b; this.order[i + 1] = a; } }
     this.order.forEach((c, i) => {
       const np = i + 1;
       if (this.session === 'race' && np !== c.pos && !c.dnf && this.t > 3) {
@@ -1804,6 +1820,31 @@ class Race {
         }
       }
       if (c.ovT <= 0) c.blockT = Math.max(0, c.blockT - dt * .2);
+      // défense : un seul changement de ligne, en ligne droite avant le freinage, jamais sur une voiture déjà à côté ;
+      // la voiture garde ensuite cette ligne (intérieur du virage suivant) jusqu'à ce que la trajectoire la rejoigne
+      if (c.defT > 0) {
+        c.defT -= dt;
+        if (Math.sign(T.line[idx]) === Math.sign(c.defD) && Math.abs(T.line[idx]) >= Math.abs(c.defD) - 1) c.defT = 0;
+        else if (!(c.ovT > 0) && !(c.yieldT > 0) && !c.pitReq) { dTarget = c.defD; }
+      } else if (!straight) c.defUsed = false;
+      else if (!c.defUsed && this.session === 'race' && !this.q && this.phase === 'race' && !(c.ovT > 0) && !(c.yieldT > 0) && !c.pitReq && !c.fin && !(FL && FL.noOv) && n > 2) {
+        for (let k = 1; k <= 2; k++) {
+          const b = act[mod(c.ix - k, n)]; if (b === c || b.pit) continue;
+          const gb = mod(c.s - b.s, L); if (gb > 28) break;
+          if (gb < 8 || Math.abs(b.dist - c.dist) > L * .5) continue;
+          if (!((b.ovT > 0 && b.ovRef === c) || (b.isPlayer && b.manual && b.v > c.v - 1))) continue;
+          c.defUsed = true;
+          // freinage suivant (fin de la ligne droite) et corde du virage
+          const zMax = Math.ceil(330 / T.ds); let j = idx, z = 0;
+          while (z < zMax && T.vp[j] > 72) { j = (j + 1) % T.N; z++; }
+          if (z >= zMax || z * T.ds < 70) break;
+          let ja = j; for (let y = 1; y * T.ds < 160; y++) { const q = (j + y) % T.N; if (T.vp[q] < T.vp[ja]) ja = q; }
+          const ins = Math.sign(T.line[ja]) || 1, dd = ins * (T.hw - 2.1);
+          // couvrir l'intérieur AVANT que l'attaquant y soit : jamais en travers d'une voiture déjà sur cette ligne
+          if (Math.abs(dd - c.d) > 1.2 && Math.abs(b.d - c.d) < 1.6 && Math.abs(b.d - dd) > 2.8 && b.v - c.v < 5 && Math.random() < (c.mode === 'defend' ? .85 : .45)) { c.defD = dd; c.defT = (z * T.ds + 160) / Math.max(c.v, 20); dTarget = dd; }
+          break;
+        }
+      }
       // garder la ligne extérieure tant qu'une voiture est à côté
       if (c.ovT > 0 && c.ovT < .3 && (c.sbsT || 0) < 2.5 && (c.holdOutT || 0) < 2.5) {
         const b = act[(c.ix + 1) % n], f = act[(c.ix - 1 + n) % n];
@@ -1816,7 +1857,10 @@ class Race {
     if (this.q && !c.pit) { if (c.qPhase === 'out') vt *= .88; else if (c.qPhase === 'in') vt *= .86; }
     if (this.phase !== 'race') vt = 0;
     // voiture juste devant sur la même ligne : on cale sa vitesse en douceur (évite les à-coups de l'anti-chevauchement)
-    if (!c.pit && n > 1) for (let k = 1; k <= Math.min(3, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L) * arcF(T, idx, c.d, a.d); if (gap < 15 && Math.abs(a.d - c.d) < 2.4) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3)); }
+    if (!c.pit && n > 1) for (let k = 1; k <= Math.min(6, n - 1); k++) { const a = act[(c.ix + k) % n]; if (a === c || a.pit) continue; const gap = mod(a.s - c.s, L) * arcF(T, idx, c.d, a.d); if (gap < 15 && Math.abs(a.d - c.d) < (gap < 5.6 ? 2.0 : 2.4)) vt = Math.min(vt, Math.max(0, a.v + (gap - 7.5) * 1.3));
+      // voiture plus lente devant dans la même file : on garde toujours la distance pour freiner derrière elle (plus de carambolage)
+      if (gap < 90 && a.v < c.v && Math.abs(a.d - c.d) < 2.2) vt = Math.min(vt, Math.sqrt(a.v * a.v + 2 * .95 * aDec((a.v + c.v) / 2) * Math.max(0, gap - 6.2)));
+      if (gap > 90) break; }
     // dynamique longitudinale
     const pfE = c.bat <= .5 ? .9 : (ERS[c.ers] || ERS.normal).pf;
     // bonus électrique en ligne droite : appliqué progressivement (pas de chute de vitesse d'un coup quand le mode change)
@@ -1846,7 +1890,7 @@ class Race {
         // écart mesuré sur l'axe de la piste → converti en vrai écart à l'endroit où roulent les voitures (corde ou extérieur)
         const need = 5.9 / Math.max(.8, arcF(T, idx, c.d, a.d));
         // même seuil latéral que l'écartement côte à côte (2 m) ; correction limitée par image (pas de saut en arrière)
-        if (gap < need && Math.abs(a.d - c.d) < 2) { const corr = Math.min(need - gap, (Math.max(0, c.v - a.v) + 5) * dt); c.dist -= corr; c.sbv = Math.min(2, (c.sbv || 0) + corr); c.v = Math.min(c.v, a.v); }
+        if (gap < need && Math.abs(a.d - c.d) < 2) { const corr = Math.min(need - gap, (Math.max(0, c.v - a.v) + 5) * dt); c.dist -= corr; c.sbv = Math.min(2, (c.sbv || 0) + corr); c.v = Math.min(c.v, Math.max(a.v, c.v - 40 * dt)); }
         // le recalage affiché ne doit pas faire entrer la voiture dans celle de devant (réduit progressivement)
         if (c.sbv && Math.abs(a.d - c.d) < 2) c.sbv = Math.max(Math.min(c.sbv, Math.max(0, mod(a.dist + (a.sbv || 0) - c.dist, L) - need)), c.sbv - 6 * dt);
       }
@@ -1854,39 +1898,67 @@ class Race {
     // recalage affiché progressivement (pas de saut visible)
     if (c.sbv) { c.sbv *= Math.exp(-dt * 5); if (c.sbv < .01) c.sbv = 0;
     }
-    // déplacement latéral progressif (accélération latérale limitée) : trajectoire fluide, sans zigzag
+    // place laissée : une voiture (joueur ou ordinateur) qui a un vrai recouvrement, ou qui l'aura dans un instant en
+    // arrivant sur une autre ligne, garde sa largeur de voiture (+ 0,7 m) ; le côté de chaque voiture voisine est mémorisé
+    // pendant tout le duel (pas de bascule quand les lignes se croisent). On ne se rabat jamais sur une voiture à côté.
     const dStart = c.d;
-    if (dTarget != null) {
-      // anticipation : si la voiture suit la trajectoire idéale, on applique directement sa pente (aucun retard dans les virages)
-      const onLine = dTarget === T.line[idx];
-      const ff = onLine ? (T.line[(idx + 1) % T.N] - T.line[idx]) / T.ds * c.v : 0;
-      // sur la trajectoire : suivi précis (gain fort) ; pour doubler ou se ranger : mouvement plus progressif
-      const want = onLine ? clamp(ff + (dTarget - c.d) * 3.5, -15, 15) : clamp((dTarget - c.d) * 1.6, -4.5, 4.5), dv = c.dVel || 0;
-      const acc = onLine ? 30 : 9;
-      c.dVel = dv + clamp(want - dv, -acc * dt, acc * dt);
-      c.d += c.dVel * dt;
-    } else c.dVel = 0;
-    // pas de chevauchement latéral entre deux voitures côte à côte
-    let besideAhead = false;
-    if (!c.pit && n > 1) for (const k of [1, -1, 2, -2, 3, -3]) {
-      const o = act[(c.ix + k + n) % n]; if (o === c || o.pit) continue;
-      const gap = (mod(o.s - c.s + L / 2, L) - L / 2) * arcF(T, idx, c.d, o.d); if (Math.abs(gap) > 5.8) continue;
-      if (gap > .4 && Math.abs(c.d - o.d) < 3.2) besideAhead = true;
-      const dd = c.d - o.d;
-      if (Math.abs(dd) < 2.35) {
-        const sg = Math.sign(dd) || (c.ix > o.ix ? 1 : -1);
-        // écart en douceur jusqu'à 2,35 m entre les axes, jamais moins de 2,05 m (les voitures ne se touchent pas)
-        c.d += sg * Math.min(2.35 - Math.abs(dd), 3.5 * dt);
-        { const ad = Math.abs(c.d - o.d); if (ad < 2.05) c.d = o.d + sg * Math.max(1.9, ad + Math.min(2.05 - ad, 9 * dt)); } // écartement rapide mais sans saut
-        c.d = clamp(c.d, -T.hw - 1, T.hw + 1);
-        if (Math.sign(c.dVel) === -sg) c.dVel *= Math.exp(-dt * 10);
-        c.ovT = Math.min(c.ovT, .2);
+    let besideAhead = false, cons = false, lo = -1e9, hi = 1e9, loV = 0, hiV = 0;
+    if (!c.pit && n > 1) {
+      const sides = c.sides || (c.sides = new Map());
+      const nb = this._nb || (this._nb = []); nb.length = 0;
+      for (const k of [1, -1, 2, -2, 3, -3]) {
+        const o = act[mod(c.ix + k, n)]; if (o === c || o.pit || nb.includes(o)) continue; nb.push(o);
+        const g = (mod(o.s - c.s + L / 2, L) - L / 2) * arcF(T, idx, c.d, o.d), dd = o.d - c.d, ad = Math.abs(dd);
+        if (Math.abs(g) > 16) { sides.delete(o); continue; }
+        // vrai recouvrement : carrosseries côte à côte (une voiture juste derrière sur la même ligne n'en est pas un)
+        const now = Math.abs(g) < 5.7 && (ad > 1.3 || Math.abs(g) < 3.6), gp = g + (o.v - c.v) * .7;
+        const soon = !now && ad > 2 && (Math.abs(gp) < 4.6 || Math.sign(gp) !== Math.sign(g));
+        if (!now && !soon) { sides.delete(o); continue; }
+        let sg = sides.get(o); if (sg == null || ad > 1) sg = Math.sign(dd) || (c.ix > o.ix ? -1 : 1);
+        sides.set(o, sg); (o.sides || (o.sides = new Map())).set(c, -sg); // même côté vu des deux voitures
+        if (now && g > .4 && ad < 3.2) besideAhead = true;
+        // largeur à garder : voiture + marge, plus le débord des carrosseries décalées quand les caps diffèrent
+        const W = 2.7 + Math.min(.8, Math.abs(g) * Math.abs(Math.sin(wrapA((c.h || 0) - (o.h || 0)))));
+        const oV = o.manual ? (o.latV || 0) : (o.dVel || 0) + (o.slV || 0); // vitesse latérale de la voisine
+        if (sg > 0) { if (o.d - W < hi) { hi = o.d - W; hiV = oV; } } else if (o.d + W > lo) { lo = o.d + W; loV = oV; }
+      }
+      if (dTarget != null && (lo > -1e9 || hi < 1e9)) {
+        const E = T.hw + .6, t0 = dTarget;
+        dTarget = clamp(lo <= hi ? clamp(dTarget, lo, hi) : (lo + hi) / 2, -E, E);
+        cons = Math.abs(dTarget - t0) > 1e-6;
       }
     }
+    // déplacement latéral progressif (accélération latérale limitée) : trajectoire fluide, sans zigzag
+    if (dTarget != null) {
+      // anticipation : si la voiture suit la trajectoire idéale, on applique directement sa pente (aucun retard dans les virages)
+      const onLine = !cons && dTarget === T.line[idx];
+      const ff = onLine ? (T.line[(idx + 1) % T.N] - T.line[idx]) / T.ds * c.v : 0;
+      // sur la trajectoire : suivi précis (gain fort) ; pour laisser la place : franc mais progressif ; pour doubler ou se ranger : plus doux
+      const want = onLine ? clamp(ff + (dTarget - c.d) * 3.5, -15, 15) : cons ? clamp((dTarget - c.d) * 3, -7, 7) : clamp((dTarget - c.d) * 1.6, -4.5, 4.5), dv = c.dVel || 0;
+      // juste après un contact : la voiture se remet en ligne sans à-coup (le choc n'est pas annulé d'un coup)
+      const acc = Math.min(onLine ? 30 : cons ? 16 : 9, c.ctT > 0 ? 8 : 99);
+      c.dVel = dv + clamp(want - dv, -acc * dt, acc * dt);
+      // jamais plus vite vers une voiture à côté que ce qui permet de s'arrêter à sa largeur (en tenant compte de son mouvement) ;
+      // écart limité (9 m/s) et jamais au-delà du bord de la piste : là, c'est le contact qui fait son œuvre
+      if (hi < 1e9 || lo > -1e9) {
+        const E = T.hw + .6, dn = Math.min(9, Math.sqrt(2 * 20 * Math.max(0, c.d + E))), up = Math.min(9, Math.sqrt(2 * 20 * Math.max(0, E - c.d)));
+        if (hi < 1e9) c.dVel = Math.min(c.dVel, Math.max(-dn, Math.max(-9, Math.min(hiV, 0)) + (hi > c.d ? Math.sqrt(2 * 20 * (hi - c.d)) : (hi - c.d) * 3)));
+        if (lo > -1e9) c.dVel = Math.max(c.dVel, Math.min(up, Math.min(9, Math.max(loV, 0)) - (lo < c.d ? Math.sqrt(2 * 20 * (c.d - lo)) : (c.d - lo) * 3)));
+        c.dVel = clamp(c.dVel, -dn, up); // freinage latéral avant le bord : la voiture ne s'enfuit pas hors de la piste
+      }
+      c.d += c.dVel * dt;
+    } else c.dVel = 0;
+    // glissade latérale due à un contact (s'amortit en ~0,3 s, ne compte pas comme un coup de volant)
+    let slD = 0;
+    if (c.slV) {
+      if (c.pit || (Math.abs(c.d) > T.hw + .8 && Math.sign(c.slV) === Math.sign(c.d))) c.slV = 0;
+      slD = c.slV * dt; c.d += slD; c.slV *= Math.exp(-dt * 5); if (Math.abs(c.slV) < .02) c.slV = 0;
+    }
+    if (c.ctT > 0) c.ctT -= dt;
     c.sbsT = besideAhead && this.phase === 'race' ? (c.sbsT || 0) + dt : Math.max(0, (c.sbsT || 0) - dt * 2);
     // vitesse latérale réellement suivie, lissée : le cap de la voiture suit son vrai mouvement
     // (mesurée depuis le début du pas : dans la voie des stands et à leur sortie, la voiture tourne vers là où elle va au lieu de glisser de côté)
-    { const jd = c.d - (c.pit ? dAt0 : dStart), lv = dt > 0 && Math.abs(jd) < 3 ? jd / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -13, 13) - (c.latV ?? lv)) * Math.min(1, dt * (c.pit ? 16 : 8)); }
+    { const jd = c.d - (c.pit ? dAt0 : dStart) - slD, lv = dt > 0 && Math.abs(jd) < 3 ? jd / dt : 0; c.latV = (c.latV ?? lv) + (clamp(lv, -13, 13) - (c.latV ?? lv)) * Math.min(1, dt * (c.pit ? 16 : 8)); }
     this.placeAI(c);
     c.slide = 0;
   }
@@ -1903,12 +1975,14 @@ class Race {
     // entrée des stands : box demandé, ou le pilote engage lui-même la voiture dans la voie des stands
     const nearEntry = u < 150 || u > L - 60;
     const latV = (lat - (c.prevLat ?? lat)) / Math.max(dt, 1e-3); c.prevLat = lat; c.latV = latV;
-    const drivesIn = (u < 140 || u > L - 60) && ((lat * T.pitSide > T.hw + .6) || (lat * T.pitSide > T.hw - 1.2 && latV * T.pitSide > 1.2));
+    if (c.ctT > 0) c.ctT -= dt;
+    // juste après un contact, une poussée vers le côté des stands n'engage pas la voiture dans la voie des stands
+    const drivesIn = (u < 140 || u > L - 60) && ((lat * T.pitSide > T.hw + .6) || (lat * T.pitSide > T.hw - 1.2 && latV * T.pitSide > 1.2 && !(c.ctT > 0)));
     if (this.netGuest) { if (this.phase === 'race' && drivesIn && nearEntry && !c.pitReq && !c.pit) { c.pitReq = true; c.pitComp = c.pitComp || this.autoComp(c); } }
     else if (this.phase === 'race' && (c.pitReq || drivesIn) && nearEntry && c.dist > 0 && !c.fin && c.lastPitLap !== c.lapsDone && !c.pit) {
       if (this.q) this.qualiBox(c);
       if (!c.pitReq) { c.pitReq = true; c.pitComp = c.pitComp || this.autoComp(c); }
-      c.manual = false; c.autoPit = true; c.dVel = 0; c.pu = u;
+      c.manual = false; c.autoPit = true; c.dVel = 0; c.pu = u; c.cvx = c.cvz = 0; c.yawK = 0;
       if (u > L - 60) { c.dist += (L - u) + 1; } // on se cale sur l'entrée
       this.enterPit(c);
       this.ev.push({ k: 'autopit', c }); return;
@@ -1963,6 +2037,9 @@ class Race {
     c.slide = 0;
     if (aReq > aMax && c.v > 1) { c.slide = Math.min(1, (aReq - aMax) / aMax); r *= aMax / aReq; c.v = Math.max(0, c.v - c.slide * 9 * dt); }
     c.h = wrapA(c.h - r * dt);
+    // contact : petit lacet transmis par le choc et glissade latérale, amortis par l'adhérence des pneus
+    if (c.yawK) { c.h = wrapA(c.h + c.yawK * dt); c.yawK *= Math.exp(-dt * 6); if (Math.abs(c.yawK) < .003) c.yawK = 0; }
+    if (c.cvx || c.cvz) { c.x += c.cvx * dt; c.z += c.cvz * dt; const f = Math.exp(-dt * 5); c.cvx *= f; c.cvz *= f; if (c.cvx * c.cvx + c.cvz * c.cvz < 1e-3) c.cvx = c.cvz = 0; }
     c.x += Math.sin(c.h) * ve * dt; c.z += Math.cos(c.h) * ve * dt;
     // murs / barrières
     const uW = mod(i * T.ds - (L - T.pitIn), L), pitZone = uW < T.pitLen && Math.sign(lat) === T.pitSide;
@@ -1974,9 +2051,10 @@ class Race {
       const th = Math.atan2(T.tx[i], T.tz[i]), da = wrapA(c.h - th);
       const impact = Math.abs(Math.sin(da)) * c.v;
       if (impact > 4) { c.v *= 1 - clamp(impact / 40, .1, .6); this.ev.push({ k: 'crash', c, impact }); this.hit(c, impact, 'wall'); }
-      c.h = wrapA(th + da * .3);
+      c.h = wrapA(th + da * .3); c.cvx = c.cvz = 0;
     }
     c.y = T.py[i];
+    this.pTrack(c); // distance et écart latéral à jour (l'ordinateur voit la voiture là où elle est vraiment)
     c.wear += this.wearPerLap(c) * c.v * dt / L * (1 + c.slide * 3 + (off ? .5 : 0));
     c.thr = thr; c.brk = brk; c.steer = st;
     c.pace = this.paceOf(c);
@@ -2030,33 +2108,117 @@ class Race {
     for (let i = 0; i < T.N; i++) { const v = T.vp[i]; mx = Math.max(mx, v); if (i * T.ds > 120 && v < mx * .72) { at = i * T.ds; break; } }
     return this._t1 = clamp(at || 400, 180, 1100) - 60;
   }
-  playerCollide(c) {
-    for (const o of this.cars) {
-      if (o === c || o.dnf || (o.pit && !c.pit)) continue;
-      const dx = o.x - c.x, dz = o.z - c.z; if (dx * dx + dz * dz > 49) continue;
-      const sh = Math.sin(c.h), ch = Math.cos(c.h);
-      const al = dx * sh + dz * ch, sd = dx * ch - dz * sh;
-      if (Math.abs(al) < 5.2 && Math.abs(sd) < 1.95) {
-        let impact;
-        const i = o.ti || 0, n = Math.sign((o.x - c.x) * this.T.nx[i] + (o.z - c.z) * this.T.nz[i]) || 1;
-        if (Math.abs(al) > 2.5) {
-          // choc avant / arrière : on sépare les voitures et on échange de la vitesse
-          const p = (5.2 - Math.abs(al)) * Math.sign(al); c.x -= sh * p; c.z -= ch * p;
-          // une touchette entre deux F1 : on se cale sur la vitesse de l'autre, petit échange, pas de rebond
-          if (al > 0) { impact = Math.max(0, c.v - o.v); c.v = Math.max(0, o.v * .985 - impact * .06); if (!o.manual && !o.pit) o.v = Math.min(o.v + impact * .2, o.v + 2.5); }
-          else { impact = Math.max(0, o.v - c.v); c.v = Math.max(c.v, o.v * .985) + Math.min(2.5, impact * .12); if (!o.manual && !o.pit) o.v = Math.max(0, o.v - impact * .25); }
-        } else {
-          // choc latéral : les deux voitures rebondissent
-          // frottement de roues : les deux voitures s'écartent un peu, sans être projetées
-          impact = Math.abs(c.v * Math.sin(wrapA(c.h - (o.h || 0)))) * .7 + Math.abs(c.latV || 0) * .4 + 1;
-          const p = (1.95 - Math.abs(sd)) * Math.sign(sd); c.x -= ch * p * .55; c.z += sh * p * .55;
-          c.h = wrapA(c.h + Math.sign(sd) * Math.min(.025, impact * .0015)); c.v *= .994;
-          if (!o.manual && !o.pit) { o.d += n * Math.abs(p) * .45; o.dVel = n * Math.min(1.5, impact * .08); o.v *= .997; o.ovT = 0; }
+  // position du joueur projetée sur la piste (distance, écart latéral) à partir de sa vraie position x/z
+  pTrack(c) {
+    const T = this.T, L = T.L, i = c.ti = nearestIdx(T, c.x, c.z, c.ti || 0, 10);
+    const dx = c.x - T.px[i], dz = c.z - T.pz[i], s = mod(i * T.ds + dx * T.tx[i] + dz * T.tz[i], L);
+    if (c.ps === undefined) c.ps = s;
+    let diff = s - c.ps; if (diff < -L / 2) diff += L; if (diff > L / 2) diff -= L;
+    c.dist += diff; c.dist = Math.round((c.dist - s) / L) * L + s; c.ps = s; c.d = dx * T.nx[i] + dz * T.nz[i];
+  }
+  playerCollide(c, dt = 1 / 60) { this.carContacts(dt, c); }
+  // contacts entre voitures : carrosseries = rectangles orientés de 5,6 x 2 m, même masse pour toutes les voitures.
+  // Choc : impulsion le long de la normale de contact (peu de rebond) + frottement des roues ; le contact est anticipé
+  // sur le pas suivant (pas d'interpénétration même en arrivant vite) ; la correction de position est limitée par pas
+  // (jamais de téléportation). L'ordinateur reçoit le choc en vitesse (glissade latérale + vitesse), le joueur aussi
+  // (glissade, vitesse, petit lacet). Dégâts, messages radio et événements comme avant.
+  carContacts(dt, only) {
+    const T = this.T, cs = this.cars, guest = !!this.netGuest, K = this._sat || (this._sat = {});
+    const VA = this._va || (this._va = [0, 0]), VB = this._vb || (this._vb = [0, 0]);
+    // vitesse du point de contact (px, pz) de la voiture : translation + rotation (cap mesuré d'un pas à l'autre)
+    const vel = (c, o, px, pz) => {
+      if (c.manual || guest) { const sp = c.v + (c.rv || 0); o[0] = Math.sin(c.h) * sp + (c.cvx || 0); o[1] = Math.cos(c.h) * sp + (c.cvz || 0); }
+      else if (c.pX != null && dt > 0 && (c.x - c.pX) ** 2 + (c.z - c.pZ) ** 2 < (90 * dt) ** 2) {
+        // voiture de l'ordinateur : son vrai déplacement pendant ce pas (elle a déjà avancé) + les chocs déjà reçus pendant ce pas
+        o[0] = (c.x - c.pX) / dt + (c.ivx || 0); o[1] = (c.z - c.pZ) / dt + (c.ivz || 0);
+      } else { const i = c.ti || 0, lv = (c.dVel || 0) + (c.slV || 0), sp = c.v * arcF(T, i, c.d, c.d); o[0] = T.tx[i] * sp + T.nx[i] * lv + (c.ivx || 0); o[1] = T.tz[i] * sp + T.nz[i] * lv + (c.ivz || 0); }
+      const w = c.wY || 0; o[0] += w * (pz - c.z); o[1] -= w * (px - c.x);
+    };
+    for (const c of cs) { c.ivx = c.ivz = 0; if (c.x == null) continue; const dh = c.hC == null ? 0 : wrapA(c.h - c.hC); c.wY = dt > 0 && Math.abs(dh) < .3 ? dh / dt : 0; c.hC = c.h; }
+    // voiture déplaçable par ce contact dans la direction (ux, uz) : pas la voiture du 2e pilote (position réseau),
+    // ni une voiture de l'ordinateur déjà calée au bord de la piste et poussée vers l'extérieur
+    const mob = (c, ux, uz) => {
+      if (c.manual) return c.net ? 0 : 1;
+      if (guest) return 0;
+      const i = c.ti || 0, nn = ux * T.nx[i] + uz * T.nz[i];
+      return Math.abs(c.d) > T.hw + .8 && nn * Math.sign(c.d) > .05 ? 0 : 1;
+    };
+    const push = (c, jx, jz, px, pz) => {
+      if (c.manual) {
+        const sh = Math.sin(c.h), ch = Math.cos(c.h), lg = jx * sh + jz * ch;
+        c.v = Math.max(0, c.v + lg); c.cvx = (c.cvx || 0) + jx - lg * sh; c.cvz = (c.cvz || 0) + jz - lg * ch;
+        // lacet : moment de l'impulsion au point de contact (inertie d'une F1 ~ m (5,6² + 2²) / 12), limité
+        // (seulement pour un vrai choc : une poussée continue ne fait pas tourner la voiture)
+        const rx = px - c.x, rz = pz - c.z, jm = Math.hypot(jx, jz);
+        if (jm > .4) c.yawK = clamp((c.yawK || 0) + (jx * rz - jz * rx) / 2.95 * .6 * (1 - .4 / jm), -.45, .45);
+        // appui prolongé contre une voiture : le nez se cale le long d'elle (comme contre un mur) au lieu de glisser de côté
+        // (contact de biais seulement : un choc par l'arrière ne change pas le cap ; rotation limitée à 0,8 rad/s)
+        if (jm > 1e-4 && c.v > 3) { const ux = jx / jm, uz = jz / jm, fd = sh * ux + ch * uz; if (fd < -.03 && fd > -.7) { const hx = sh - fd * ux, hz = ch - fd * uz; c.h = wrapA(c.h + clamp(wrapA(Math.atan2(hx, hz) - c.h) * dt * 3, -.8 * dt, .8 * dt)); } }
+        c.ctT = 1;
+      } else {
+        const i = c.ti || 0;
+        c.v = Math.max(0, c.v + jx * T.tx[i] + jz * T.tz[i]); c.slV = clamp((c.slV || 0) + jx * T.nx[i] + jz * T.nz[i], -8, 8); c.ctT = .5;
+        c.ivx = (c.ivx || 0) + jx; c.ivz = (c.ivz || 0) + jz;
+      }
+    };
+    const move = (c, mx, mz) => {
+      if (c.manual) { c.x += mx; c.z += mz; c.ctMoved = true; return; }
+      // (une voiture de l'ordinateur n'est jamais poussée au-delà du bord de la piste + 1 m : barrières)
+      const i = c.ti || 0, d0 = c.d, E = T.hw + 1; c.dist += mx * T.tx[i] + mz * T.tz[i]; c.d += mx * T.nx[i] + mz * T.nz[i];
+      if (Math.abs(c.d) > E && Math.abs(c.d) > Math.abs(d0)) c.d = Math.sign(c.d) * Math.max(Math.abs(d0), E);
+      this.placeAI(c);
+    };
+    for (let a = 0; a < cs.length; a++) {
+      const A = cs[a]; if (A.dnf || A.pit || A.x == null) continue;
+      for (let b = a + 1; b < cs.length; b++) {
+        const B = cs[b]; if (B.dnf || B.pit || B.x == null) continue;
+        if (only && A !== only && B !== only) continue;
+        if (!only && ((A.isPlayer && !A.manual && A.autoPit) || (B.isPlayer && !B.manual && B.autoPit))) continue;
+        const dx = B.x - A.x, dz = B.z - A.z; if (dx > 7.5 || dx < -7.5 || dz > 7.5 || dz < -7.5) continue;
+        if (A.v < .3 && B.v < .3 && !A.manual && !B.manual) continue;
+        carSAT(A.x, A.z, A.h, B.x, B.z, B.h, K);
+        const gap = K.gap; if (gap > 1.5) continue;
+        const nx = K.nx, nz = K.nz;
+        const tx = -nz, tz = nx;
+        // point de contact : milieu de la zone commune des deux carrosseries le long du contact
+        const ta = A.x * tx + A.z * tz, tb = B.x * tx + B.z * tz;
+        const ext = (h) => 2.8 * Math.abs(Math.sin(h) * tx + Math.cos(h) * tz) + Math.abs(Math.cos(h) * tx - Math.sin(h) * tz);
+        const eA = ext(A.h), eB = ext(B.h), tc = (Math.max(ta - eA, tb - eB) + Math.min(ta + eA, tb + eB)) / 2;
+        const nc = (A.x * nx + A.z * nz + B.x * nx + B.z * nz) / 2;
+        const px = tx * tc + nx * nc, pz = tz * tc + nz * nc;
+        vel(A, VA, px, pz); vel(B, VB, px, pz);
+        const rvx = VB[0] - VA[0], rvz = VB[1] - VA[1], vn = rvx * nx + rvz * nz; // < 0 : les voitures se rapprochent
+        // contact maintenant, ou pendant le pas suivant à cette vitesse de rapprochement
+        if (!(gap < .03 || (vn < 0 && gap < -vn * dt + .03))) continue;
+        const iA = mob(A, -nx, -nz), iB = mob(B, nx, nz), im = iA + iB; if (!im) continue;
+        const touch = gap < .03;
+        // impulsion normale : supprime le rapprochement (petit rebond, coefficient 0,15)
+        const jn = vn < 0 ? Math.max(0, -vn * 1.15 - Math.max(0, gap) / dt) / im : 0;
+        // frottement des carrosseries / roues : égalise en partie les vitesses le long du contact
+        const vt = rvx * tx + rvz * tz, fr = .35 * jn + (touch ? 4 * dt : 0);
+        const jt = clamp(-vt / im, -fr, fr);
+        const Jx = jn * nx + jt * tx, Jz = jn * nz + jt * tz;
+        if (Jx || Jz) { if (iB) push(B, Jx, Jz, px, pz); if (iA) push(A, -Jx, -Jz, px, pz); }
+        // roues qui frottent : un peu de vitesse perdue des deux côtés
+        if (touch) { if (iA) A.v = Math.max(0, A.v - 2.5 * dt); if (iB) B.v = Math.max(0, B.v - 2.5 * dt); }
+        // interpénétration résiduelle : corrigée en douceur (au plus 0,12 m par pas pour les deux voitures)
+        if (gap < -.005) {
+          const cr = Math.min(-gap, .12) / im;
+          if (iA) move(A, -nx * cr * iA, -nz * cr * iA);
+          if (iB) move(B, nx * cr * iB, nz * cr * iB);
         }
-        if (impact > 6) { this.hit(c, impact, 'car', o); this.hit(o, impact * .8, 'car', c); }
-        if (impact > 4 && (!this._bump || this.t - this._bump > 2)) { this._bump = this.t; this.ev.push({ k: 'contact', c, o, impact }); }
+        // dégâts et événements
+        const imp = vn < 0 ? -vn : 0;
+        if (imp > 1) {
+          const P = B.isPlayer ? B : A, O = P === A ? B : A;
+          if (imp > 6) { this.hit(P, imp, 'car', O); this.hit(O, imp * (P.isPlayer ? .8 : 1), 'car', P); }
+          const ct = A.ctLast || (A.ctLast = new Map()), lt = ct.get(B);
+          if (imp > 4 && (lt == null || this.t - lt > 1.5)) { ct.set(B, this.t); this.ev.push({ k: 'contact', c: P, o: O, impact: imp }); }
+        }
       }
     }
+    // joueur déplacé par un contact : distance et écart latéral à jour
+    for (const c of cs) { if (c.ctMoved) { c.ctMoved = false; if (c.manual && !c.net) this.pTrack(c); } c.pX = c.x; c.pZ = c.z; }
   }
   common(c, dt) {
     const T = this.T, L = T.L;
@@ -3282,7 +3444,7 @@ class World {
     const local = (x, y, z, out) => out.set(x, y, z).applyMatrix4(g.matrixWorld);
     let fov = 60; cam.near = .1;
     // bouton « ARRIÈRE » maintenu : la caméra reste sur la voiture du joueur mais regarde derrière
-    if (c.isPlayer && /^(onboard|eyes|tcam|chase)$/.test(spec.type) && typeof Input !== 'undefined' && Input.lookBack()) {
+    if (c.isPlayer && /^(onboard|eyes|cockpit|tcam|chase)$/.test(spec.type) && typeof Input !== 'undefined' && Input.lookBack()) {
       if (spec.type === 'chase') { local(0, 2.3, 7.2, v); local(0, 1.0, -12, lk); cam.position.copy(v); cam.lookAt(lk); fov = 66; st.pos = null; }
       else { local(0, m.glb ? 1.5 : 1.55, -.05, v); local(0, 1.0, -20, lk); cam.position.copy(v); cam.lookAt(lk); fov = 70; cam.near = .05; }
       cam.fov = fov; cam.aspect = aspect; cam.updateProjectionMatrix();
@@ -3291,6 +3453,7 @@ class World {
     switch (spec.type) {
       case 'onboard': if (m.glb) local(0, 1.27, -.12, v); else local(0, 1.3, -.52, v); local(0, .66, 3.4, lk); cam.position.copy(v); cam.lookAt(lk); fov = 66; cam.near = .03; break;
       case 'eyes': local(0, .98, .08, v); local(0, .8, 16, lk); cam.position.copy(v); cam.lookAt(lk); fov = 72; cam.near = .03; break;
+      case 'cockpit': fov = this.ckCam(st, c, m, dt, aspect); break;
       case 'tcam': if (m.glb) local(0, 1.3, -.42, v); else local(0, 1.34, -.66, v); local(0, .9, 16, lk); cam.position.copy(v); cam.lookAt(lk); fov = 64; cam.near = .05; break;
       case 'rear': local(0, 1.42, -.15, v); local(0, 1.0, -16, lk); cam.position.copy(v); cam.lookAt(lk); fov = 46; break;
       case 'chase': {
@@ -3328,6 +3491,131 @@ class World {
     cam.fov = fov; cam.aspect = aspect; cam.updateProjectionMatrix();
     return c;
   }
+  /* ---- VUE PILOTE : les yeux du pilote dans le cockpit ----
+     Oeil dans la visière du casque (casque et visière masqués pendant ce rendu seulement),
+     volant avec écran qui tourne, gants et avant-bras : ajoutés à la voiture suivie, visibles uniquement dans cette vue.
+     Tête : légers mouvements filtrés selon le freinage, l'accélération et les virages, vibrations à haute vitesse et sur les vibreurs
+     (décalage de la caméra dans le repère de la voiture seulement : le cap de la voiture n'est pas touché). */
+  ckCam(st, c, m, dt, aspect) {
+    const K = m.ck || (m.ck = this.ckBuild(m, c)), cam = st.cam, g = m.g, v = this.v1, lk = this.v2;
+    let k = st.ck;
+    if (!k || k.car !== c) k = st.ck = { car: c, v: c.v, h: c.h, ax: 0, ay: 0 };
+    const dh = wrapA((c.h || 0) - (k.h || 0));
+    if (dt > 0 && dt < .25 && Math.abs(dh) < .3 && Math.abs(c.v - k.v) < 8) {
+      const a = 1 - Math.exp(-dt / .16);
+      k.ax += (clamp((c.v - k.v) / dt, -55, 25) - k.ax) * a;
+      k.ay += (clamp(c.v * dh / dt, -50, 50) - k.ay) * a;
+    } else if (!(dt > 0 && dt < .25)) { k.ax *= .5; k.ay *= .5; }
+    k.v = c.v; k.h = c.h;
+    const E = K.eye, lon = clamp(-k.ax * .0005, -.01, .024), lat = clamp(-k.ay * .0003, -.014, .014);
+    const sp = Math.min(1, c.v / 85), kb = c.kerb || 0, tt = this.time;
+    const bob = (Math.sin(tt * 37) * .0007 + Math.sin(tt * 53) * .0005) * sp + Math.sin(tt * 61) * .0035 * kb;
+    v.set(E[0] + lat, E[1] + bob, E[2] + lon).applyMatrix4(g.matrixWorld);
+    // écran large (iPhone) : regard un peu plus bas pour garder le volant dans l'image
+    lk.set(E[0] + lat, E[1] - .13 - clamp((aspect - 1.45) * 1.9, 0, 1.6), 16).applyMatrix4(g.matrixWorld);
+    cam.position.copy(v); cam.lookAt(lk);
+    // tête : regarde un peu vers l'intérieur du virage, plonge au freinage, penche vers l'extérieur
+    cam.rotateY(clamp(k.ay * .0012, -.055, .055));
+    cam.rotateX(-clamp(-k.ax * .00035, -.008, .02) + (Math.sin(tt * 43) * .0009 + Math.sin(tt * 71) * .0006) * sp + Math.sin(tt * 89) * .004 * kb);
+    cam.rotateZ(-clamp(k.ay * .0004, -.022, .022) + Math.sin(tt * 29) * .0006 * sp + Math.sin(tt * 47) * .003 * kb);
+    cam.near = .02;
+    // champ de vision horizontal constant (~100°) : même sensation sur iPad et iPhone
+    return clamp(2 * Math.atan(Math.tan(50 * Math.PI / 180) / Math.max(.5, aspect)) * 180 / Math.PI, 50, 80);
+  }
+  ckBuild(m, c) {
+    const t = c.team, K = { hide: [], vis: [], arms: [], gloves: [], lcdT: -1 };
+    const glb = !!(m.glb && m.sw && m.sw.length), hq = !!m.hq;
+    // paramètres par modèle : oeil, volant (centre + inclinaison), prise des mains, coudes
+    const P = glb ? { eye: [0, .815, .2], gx: .118, gy: -.008, gz: -.03, elb: [.25, .42, .4], lcd: [0, .045, -.0435, .094, .056] }
+      : hq ? { eye: [0, .89, -.04], sw: [0, .775, .36, -.42], gx: .125, gy: -.01, gz: -.03, elb: [.21, .64, .12], lcd: [0, .016, -.0195, .1, .056] }
+        : { eye: [0, .9, .02], sw: [0, .76, .46, -.38], gx: .125, gy: -.01, gz: -.03, elb: [.21, .66, .16], lcd: [0, .016, -.0195, .1, .056] };
+    K.eye = P.eye;
+    // casque, visière et caméra T de cette voiture (et le volant fixe du modèle simplifié) : masqués dans la vue pilote
+    const G = hq ? (typeof HQ !== 'undefined' ? HQ : null) : CAR_GEO, hid = G ? [G.helmet, G.visor, G.tcam, glb ? null : G.wheelC].filter(Boolean) : [];
+    for (const o of m.g.children) if (o.geometry && hid.includes(o.geometry)) K.hide.push(o);
+    const root = new THREE.Group(); root.visible = false; m.g.add(root); K.vis.push(root);
+    const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    let pivot;
+    if (glb) pivot = m.sw[0];
+    else {
+      // volant de la vue pilote (modèles sans volant animé) : tourne avec la direction (m.sw est piloté par World.sync)
+      const tilt = new THREE.Group(); tilt.position.set(P.sw[0], P.sw[1], P.sw[2]); tilt.rotation.x = P.sw[3]; root.add(tilt);
+      pivot = new THREE.Group(); tilt.add(pivot); m.sw = [pivot]; m.swA = undefined;
+      const wg = mergeParts([
+        [B(.24, .1, .03), 0, 0, 0, '#17181c'], [B(.2, .026, .03), 0, .058, .002, '#17181c'],
+        [B(.046, .15, .05), .124, -.012, 0, '#0b0c0f'], [B(.046, .15, .05), -.124, -.012, 0, '#0b0c0f'],
+        [B(.018, .018, .01), -.072, -.032, -.018, '#e10600'], [B(.018, .018, .01), -.036, -.036, -.018, '#ffd400'],
+        [B(.018, .018, .01), .036, -.036, -.018, '#1e7bff'], [B(.018, .018, .01), .072, -.032, -.018, '#f4f4f4'],
+        [new THREE.CylinderGeometry(.013, .013, .012, 10), -.085, .028, -.018, Math.PI / 2, 0, 0, '#c9a227'], [new THREE.CylinderGeometry(.013, .013, .012, 10), .085, .028, -.018, Math.PI / 2, 0, 0, '#c9a227'],
+        [B(.07, .05, .12), 0, 0, .07, '#0b0c0f'],
+      ]);
+      const ca = wg.attributes.color.array; for (let i = 0; i < ca.length; i++) ca[i] = Math.pow(ca[i], 2.2); // couleurs sRGB → linéaires
+      const wm = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .2 }));
+      pivot.scale.setScalar(.9);
+      pivot.add(wm);
+      if (!hq) {
+        // modèle rapide : le dessus du cockpit est plein, on y pose l'ouverture du baquet (sombre)
+        const tub = new THREE.Mesh(new THREE.PlaneGeometry(.44, 1.0), new THREE.MeshBasicMaterial({ color: 0x07080a }));
+        tub.rotation.x = -Math.PI / 2 + .063; tub.position.set(0, .708, -.05); root.add(tub);
+      }
+    }
+    // mains : gants sur les poignées (tournent avec le volant) + écran du volant (rapport, vitesse, régime, position, batterie)
+    const hands = new THREE.Group(); hands.visible = false; pivot.add(hands); K.vis.push(hands);
+    const suit = new THREE.Color(t.body).convertSRGBToLinear(), glove = suit.clone().lerp(new THREE.Color(0x020203), .6);
+    const gm = new THREE.MeshStandardMaterial({ color: glove, roughness: .85 }), am = new THREE.MeshStandardMaterial({ color: suit, roughness: .9 });
+    const gg = new THREE.SphereGeometry(.032, 12, 8);
+    for (const sx of [1, -1]) {
+      const gl = new THREE.Mesh(gg, gm); gl.position.set(sx * P.gx, P.gy, P.gz); gl.scale.set(1, 1.6, 1.15); hands.add(gl); K.gloves.push(gl);
+    }
+    const ag = new THREE.CylinderGeometry(.024, .034, 1, 10, 1, true); ag.translate(0, .5, 0);
+    for (const sx of [1, -1]) {
+      const ar = new THREE.Mesh(ag, am); root.add(ar); K.arms.push({ m: ar, e: new THREE.Vector3(sx * P.elb[0], P.elb[1], P.elb[2]) });
+    }
+    const cv = document.createElement('canvas'); cv.width = 192; cv.height = 112;
+    const tx = new THREE.CanvasTexture(cv); tx.encoding = THREE.sRGBEncoding; tx.anisotropy = 4;
+    const lcd = new THREE.Mesh(new THREE.PlaneGeometry(P.lcd[3], P.lcd[4]), new THREE.MeshBasicMaterial({ map: tx, toneMapped: false }));
+    lcd.position.set(P.lcd[0], P.lcd[1], P.lcd[2]); lcd.rotation.y = Math.PI; hands.add(lcd);
+    K.cv = cv; K.tx = tx;
+    K.tm = new THREE.Matrix4(); K.tv = new THREE.Vector3(); K.up = new THREE.Vector3(0, 1, 0);
+    return K;
+  }
+  // affiche (on) ou masque le kit de la vue pilote autour du rendu de cette vue
+  ckShow(c, on) {
+    const m = this.cars.get(c), K = m && m.ck; if (!K) return;
+    for (const o of K.hide) o.visible = !on;
+    for (const o of K.vis) o.visible = on;
+    if (!on) return;
+    m.g.updateMatrixWorld(true);
+    K.tm.copy(m.g.matrixWorld).invert();
+    K.arms.forEach((a, i) => {
+      const p = K.gloves[i].getWorldPosition(K.tv).applyMatrix4(K.tm);
+      p.y -= .045; p.z -= .035;
+      a.m.position.copy(a.e); p.sub(a.e); const L = p.length() || 1;
+      a.m.quaternion.setFromUnitVectors(K.up, p.multiplyScalar(1 / L)); a.m.scale.set(1, L, 1);
+    });
+    const now = performance.now();
+    if (now - K.lcdT > 100) { K.lcdT = now; this.ckLCD(K, c); }
+  }
+  ckLCD(K, c) {
+    const g = K.cv.getContext('2d'), W = K.cv.width, H = K.cv.height;
+    g.fillStyle = '#05070a'; g.fillRect(0, 0, W, H);
+    // diodes de régime
+    const n = Math.round(clamp(((c.rpm || 0) - 9000) / 3000, 0, 1) * 15);
+    for (let i = 0; i < 15; i++) { g.fillStyle = i < n ? (i < 5 ? '#2bd67b' : i < 10 ? '#ff2a1f' : '#4aa3ff') : '#1a1d22'; g.beginPath(); g.arc(14 + i * 11.7, 10, 4.4, 0, 7); g.fill(); }
+    const gear = c.v < .5 && (c.thr || 0) < .1 ? 'N' : String(c.gear == null ? '' : c.gear);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#ffd400'; g.font = '900 62px Arial, sans-serif'; g.fillText(gear, W / 2, 62);
+    g.fillStyle = '#f2f4f7'; g.font = '800 26px Arial, sans-serif'; g.fillText(String(Math.round(c.v * 3.6)), 34, 56);
+    g.fillStyle = '#8a94a6'; g.font = '700 12px Arial, sans-serif'; g.fillText('KM/H', 34, 78);
+    const r = this.race, pos = r && r.order ? r.order.indexOf(c) + 1 : 0;
+    g.fillStyle = '#f2f4f7'; g.font = '800 26px Arial, sans-serif'; g.fillText(pos > 0 ? 'P' + pos : '', W - 34, 56);
+    g.fillStyle = '#8a94a6'; g.font = '700 12px Arial, sans-serif'; g.fillText('POS', W - 34, 78);
+    // batterie
+    const b = clamp((c.bat == null ? 100 : c.bat) / 100, 0, 1);
+    g.fillStyle = '#1a1d22'; g.fillRect(14, 94, W - 28, 9);
+    g.fillStyle = c.ers === 'ovt' ? '#4aa3ff' : '#2bd67b'; g.fillRect(14, 94, (W - 28) * b, 9);
+    K.tx.needsUpdate = true;
+  }
   // views : [{el, key, spec}]
   render(views, dt) {
     const R = getRenderer(), H = window.innerHeight;
@@ -3346,7 +3634,10 @@ class World {
       st.lastCar = c; this.rainView(st, dt);
       R.setViewport(r.left, H - r.bottom, r.width, r.height);
       R.setScissor(r.left, H - r.bottom, r.width, r.height);
+      const ck = c && v.spec.type === 'cockpit' && !(c.isPlayer && typeof Input !== 'undefined' && Input.lookBack());
+      if (ck) this.ckShow(c, true);
       R.render(this.scene, st.cam);
+      if (ck) this.ckShow(c, false);
     }
     this.updateSpray(dt, focus); this.updateSparks(dt, focus); this.updateRain(dt);
   }
@@ -7269,7 +7560,7 @@ function startRemoteDriver(P) {
   Game.world = new World(r, Game.prefs.quality);
   Radio.reset(); Radio.role = 'pilot'; Radio.prefs = Game.prefs; Radio.onPush = null; Comm.reset();
   Brain.init(r, 'pilot');
-  Game.speed = 1; Game.paused = false; Game.ending = false; Game.secAcc = 0; Game.pilotView = Game.pilotView || 0;
+  Game.speed = 1; Game.paused = false; Game.ending = false; Game.secAcc = 0; Game.pilotView = Game.pilotView || (Game.prefs && +Game.prefs.pilotView % PILOT_VIEWS.length) || 0;
   buildCockpit();
   Game.last = performance.now();
   cancelAnimationFrame(Game.raf); Game.raf = requestAnimationFrame(frame);
@@ -7290,7 +7581,7 @@ function guestStep(r, rdt) {
   const me = r.cars.find(c => c.isPlayer); if (!me) return;
   if (me.local) {
     const inp = Input.read(rdt), n = Math.max(1, Math.ceil(rdt / (1 / 60))), h = rdt / n;
-    for (let k = 0; k < n; k++) { r.playerStep(me, h, inp); r.playerCollide(me); }
+    for (let k = 0; k < n; k++) { r.playerStep(me, h, inp); r.playerCollide(me, h); }
     for (const ev of r.ev) try { Brain.handle(ev); } catch (e) { }
     r.ev.length = 0;
     Drive.step(me, rdt);
@@ -7449,7 +7740,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V1.1.2';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V1.2.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -7819,7 +8110,7 @@ function startSessionNow(session) {
   Game.multi = !!wk.multi; Game.host = Game.multi; Game.remote = false; Game.duo = !!wk.duo; Game.duoGuest = false;
   if (wk.duo && session === 'race') { const c2 = Game.race.cars.find(c => c.code === wk.drv2); if (c2) { c2.net = true; c2.manual = true; } }
   Brain.init(Game.race, wk.role);
-  Game.speed = 1; Game.paused = false; Game.ending = false; Game.secAcc = 0; Game.pilotView = Game.pilotView || 0;
+  Game.speed = 1; Game.paused = false; Game.ending = false; Game.secAcc = 0; Game.pilotView = Game.pilotView || (Game.prefs && +Game.prefs.pilotView % PILOT_VIEWS.length) || 0;
   if (wk.role === 'manager') buildWall(); else if (wk.role === 'rc') buildRC(); else buildCockpit();
   if (Game.host && session === 'race') Host.begin();
   Game.last = performance.now();
@@ -7943,6 +8234,7 @@ function camSpec(kind) {
   const [type, code] = kind.split(':');
   return { type, car: code ? Game.race.cars.find(c => c.code === code) : null };
 }
+const PILOT_VIEWS = [['onboard', 'Caméra embarquée'], ['cockpit', 'Vue pilote'], ['tcam', 'T-cam'], ['chase', 'Poursuite'], ['tv', 'TV'], ['heli', 'Hélicoptère']];
 function rebuildViews() {
   if (Game.role === 'rc') { Game.views = rcViews(); return; }
   Game.views = [];
@@ -7950,9 +8242,9 @@ function rebuildViews() {
     $$('#mons .mon').forEach(m => { const k = m.dataset.kind; if (/^(tv|heli|onboard|tcam|chase|rear)/.test(k)) Game.views.push({ el: $('.mon-body', m), key: 'm' + m.dataset.i + k, spec: camSpec(k), mon: m }); });
   } else {
     const me = Game.race.cars.find(c => c.isPlayer);
-    const PV = ['onboard', 'eyes', 'tcam', 'chase', 'tv', 'heli'];
-    const t = PV[Game.pilotView % PV.length];
+    const t = PILOT_VIEWS[(Game.pilotView || 0) % PILOT_VIEWS.length][0];
     Game.views.push({ el: $('#ck-view'), key: 'pv' + t, spec: { type: t, car: me } });
+    const sc = $('#scr-cockpit'); if (sc) sc.classList.toggle('ckpov', t === 'cockpit');
     const mir = $('#ck-mirror');
     if (mir) mir.style.display = 'none';
   }
@@ -8284,7 +8576,7 @@ function useOvertake() {
   if (me.ers === 'ovt') { r.setERS(me, 'normal'); return; }
   if (!r.setERS(me, 'ovt')) toast(me.bat < 8 ? 'Batterie trop faible pour l\'overtake' : 'Overtake : il faut être à moins d\'une seconde de la voiture devant', 1800);
 }
-function cycleView() { if (Game.role === 'rc') return rcView(); Game.pilotView = (Game.pilotView + 1) % 6; rebuildViews(); toast('Vue : ' + ['Caméra embarquée', 'Vue casque', 'T-cam', 'Poursuite', 'TV', 'Hélicoptère'][Game.pilotView], 1200); }
+function cycleView() { if (Game.role === 'rc') return rcView(); Game.pilotView = ((Game.pilotView || 0) + 1) % PILOT_VIEWS.length; if (Game.prefs) { Game.prefs.pilotView = Game.pilotView; Store.savePrefs(Game.prefs); } rebuildViews(); toast('Vue : ' + PILOT_VIEWS[Game.pilotView][1], 1200); }
 function requestBox(k) {
   const r = Game.race, me = r.cars.find(c => c.isPlayer); if (!me) return;
   if (r.q) { if (r.qualiBox(me)) Brain.eng(me, 'Compris, on rentre au garage. Tour de retour, garde les pneus.'); return; }
@@ -8567,7 +8859,7 @@ function frame(now) {
   // pluie à l'écran (gouttes sur la visière ou l'objectif) et bruit de la pluie, à chaque image
   Game.views.forEach((v, k) => {
     const el = v.el && v.el.querySelector('.rainfx'); if (!el) return;
-    const c = v.spec.car || w.mainCar, vis = v.spec.type === 'onboard' || v.spec.type === 'eyes';
+    const c = v.spec.car || w.mainCar, vis = v.spec.type === 'onboard' || v.spec.type === 'eyes' || v.spec.type === 'cockpit';
     RainFX.step(el, Game.cine ? 0 : r.rain, c ? c.v : 0, vis ? 'visor' : 'lens');
     if (k === 0) RainFX.audio(Game.cine ? 0 : r.rain * (vis ? 1 : .55));
   });
@@ -8588,7 +8880,7 @@ function engineAudio(r, w, dt) {
   const v0 = Game.views[0], cam = w.mainCam, c = w.mainCar;
   if (!c || !cam || !v0 || Game.paused) return Sfx.engine({ mute: 1 });
   const ty = v0.spec.type, rc = r.rc || {}, scDrv = Game.role === 'rc' && !!(rc.sc && rc.sc.manual);
-  const view = /^(onboard|eyes|tcam|rear|scin)$/.test(ty) ? 2 : /^(chase|scchase)$/.test(ty) ? 1 : 0;
+  const view = /^(onboard|eyes|cockpit|tcam|rear|scin)$/.test(ty) ? 2 : /^(chase|scchase)$/.test(ty) ? 1 : 0;
   const near = Game.role === 'pilot' || scDrv, mix = near ? 1 : Game.role === 'rc' ? .75 : .6;
   const spd = near ? 1 : Math.max(1, Game.speed || 1), P = cam.position;
   // Doppler : vitesse d'approche réelle (corrigée de l'accélération x2/x4/x8 : la hauteur du son reste réaliste)
