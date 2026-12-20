@@ -1766,11 +1766,13 @@ class Race {
     else { this.phase = 'grid'; this.lightT = 0; this.lights = 0; this.goAt = 5 + rand(.3, 2.2); this.ev.push({ k: 'formend', restart: true }); }
   }
   stepSafety(e, dt, med) {
-    const T = this.T, L = T.L, s = mod(e.dist, L), i = Math.floor(s / T.ds) % T.N;
-    let vt = T.vp[i] * (med ? .68 : .55);
+    const T = this.T, L = T.L, s = mod(e.dist, L), i = Math.floor(s / T.ds) % T.N, j = (i + 1) % T.N, fr = s / T.ds - Math.floor(s / T.ds);
+    let vt = (T.vp[i] + (T.vp[j] - T.vp[i]) * fr) * (med ? .68 : .55);
     if (!med) { const lead = this.order.find(c => !c.dnf && !c.pit && !c.fin); if (lead) { const gap = e.dist - lead.dist; if (gap > 320) vt *= .5; } }
     e.v += clamp(vt - e.v, -12 * dt, 5 * dt); e.dist += e.v * dt; Drive.step(e, dt, true, true);
-    const p = trackPoint(T, e.dist, T.line[i] * .4, this.tmp); e.x = p.x; e.z = p.z; e.y = p.y; e.h = p.h; e.ti = p.i;
+    const s2 = mod(e.dist, L), i2 = Math.floor(s2 / T.ds) % T.N, j2 = (i2 + 1) % T.N, f2 = s2 / T.ds - Math.floor(s2 / T.ds);
+    const lat = (T.line[i2] + (T.line[j2] - T.line[i2]) * f2) * .4, slope = (T.line[j2] - T.line[i2]) * .4 / T.ds;
+    const p = trackPoint(T, e.dist, lat, this.tmp); e.x = p.x; e.z = p.z; e.y = p.y; e.h = p.h - Math.atan(slope); e.ti = p.i;
     const u = mod(s - (L - T.pitIn), L);
     if ((e.leaving || (med && e.dist - e.start > L * .97)) && e.pu > L - 150 && u < 150) e.gone = true;
     e.pu = u;
@@ -3135,16 +3137,17 @@ class World {
     s.add(new THREE.Mesh(ribbon(T, i => pitLat(T, uOf(i)) + T.pitSide * 3.3, i => pitLat(T, uOf(i)) + T.pitSide * 3.5, .07, { filter: inPit }), white));
     // murs : béton + panneaux publicitaires, grillage sur les circuits urbains, rail ailleurs
     const pitWallOff = i => { const u = uOf(i); return u > 20 && u < T.pitLen - 20 ? T.pitOff + 6 : 0; };
-    const adMat = new THREE.MeshStandardMaterial({ map: TEX.ads, roughness: .6, side: THREE.DoubleSide });
+    const adMat = new THREE.MeshStandardMaterial({ map: TEX.ads, roughness: .6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     const adsM = TEX.ads.clone(); adsM.needsUpdate = true; adsM.repeat.x = -1; adsM.offset.x = 1;
-    const adMatM = new THREE.MeshStandardMaterial({ map: adsM, roughness: .6, side: THREE.DoubleSide });
+    const adMatM = new THREE.MeshStandardMaterial({ map: adsM, roughness: .6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const adIn = this.kit ? .18 : 0; // bandeau devant le bloc du kit, sans se battre avec lui
     const conc = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide });
     const fence = new THREE.MeshStandardMaterial({ map: TEX.fence, transparent: true, alphaTest: .4, side: THREE.DoubleSide, roughness: .5, metalness: .6 });
     const wallH = info.street ? 1.1 : .9;
     for (const sd of [1, -1]) {
       const W = i => { const base = sd > 0 ? T.wallP[i] : T.wallN[i]; return sd === T.pitSide ? Math.max(base, pitWallOff(i)) : base; };
       const atPit = i => sd === T.pitSide && pitWallOff(i) > 0;
-      s.add(recv(new THREE.Mesh(strips(T, i => atPit(i) ? null : ({ wall: 1, a: sd * W(i), b: sd * W((i + 1) % T.N), y0: 0, y1: wallH, uLen: 96 }), true), sd > 0 ? adMatM : adMat)));
+      s.add(recv(new THREE.Mesh(strips(T, i => atPit(i) ? null : ({ wall: 1, a: sd * (W(i) - adIn), b: sd * (W((i + 1) % T.N) - adIn), y0: 0, y1: wallH, uLen: 96 }), true), sd > 0 ? adMatM : adMat)));
       if (this.kit) {
         // murs du kit : bloc béton + grillage, posés tous les ~5 m le long du mur
         const list = [], step = 2;
@@ -4754,7 +4757,10 @@ Object.assign(World.prototype, {
       if (!e && this.safety[key]) { this.scene.remove(this.safety[key].g); this.safety[key] = null; }
       const m = this.safety[key];
       if (m && e && e.x !== undefined) {
-        m.g.position.set(e.x, e.y, e.z); m.g.rotation.y = e.h;
+        m.g.position.set(e.x, e.y, e.z);
+        const sdt = Math.min(.1, Math.max(0, this.time - (m.lt === undefined ? this.time : m.lt))); m.lt = this.time;
+        if (e.manual || m.hs === undefined || Math.abs(wrapA(e.h - m.hs)) > .6) m.hs = e.h; else m.hs = wrapA(m.hs + wrapA(e.h - m.hs) * (1 - Math.exp(-sdt * 9)));
+        m.g.rotation.y = m.hs;
         const on = Math.floor(this.time * 6) % 2;
         if (m.glb) {
           m.lights.forEach((l, k) => l.visible = (k % 2) === on);
@@ -8105,7 +8111,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V2.1.2';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V2.1.3';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
