@@ -1696,6 +1696,7 @@ class Race {
       const want = ah ? 24 : 45;
       let v = base * .72;
       if (gap < want * 4) v = Math.min(v, Math.max(0, av + (gap - want) * .5));
+      if (!rc.sc.leaving && !c.isPlayer) { const g2 = mod(rc.sc.dist - c.dist, this.T.L); if (g2 < 160) v = Math.min(v, Math.max(0, rc.sc.v + (g2 - 30) * .5)); }
       return { v, noOv: true };
     }
     if (rc.vsc) return { v: base * .62, noOv: true };
@@ -1776,6 +1777,24 @@ class Race {
     const u = mod(s - (L - T.pitIn), L);
     if ((e.leaving || (med && e.dist - e.start > L * .97)) && e.pu > L - 150 && u < 150) e.gone = true;
     e.pu = u;
+  }
+  // Règlement : un pilote qui dépasse la safety car pendant la neutralisation est disqualifié automatiquement.
+  // Pas pendant qu'elle rentre (elle s'efface dans la voie des stands), ni pour une voiture dans les stands.
+  scPassCheck() {
+    const rc = this.rc, sc = rc && rc.sc, L = this.T.L;
+    if (this.session !== 'race' || !sc || rc.flag !== 'sc' || sc.leaving || sc.gone) { for (const c of this.cars) c.scRel = undefined; return; }
+    if (sc.t0 === undefined) sc.t0 = this.t;
+    const su = mod(mod(sc.dist, L) - (L - this.T.pitIn), L), scInPit = su < 160 || su > L - 80;
+    for (const c of this.cars) {
+      if (c.dnf || c.fin || c.pit || c.dsq) { c.scRel = undefined; continue; }
+      let rel = mod(sc.dist - c.dist, L); if (rel > L / 2) rel -= L; // > 0 : derrière la safety car
+      const prev = c.scRel; c.scRel = rel;
+      if (prev === undefined || this.t - sc.t0 < 3 || scInPit) continue;
+      if (prev > 0 && prev < 40 && rel < -.5 && rel > -40) {
+        this.setFlag('black', { code: c.code });
+        this.ev.push({ k: 'scpass', c });
+      }
+    }
   }
   // la safety car conduite par le directeur de course (physique simple de voiture de route)
   scInit(e) {
@@ -1963,6 +1982,7 @@ class Race {
     const rcs = this.rc;
     if (rcs.sc) { if (rcs.sc.manual) this.scDrive(rcs.sc, dt, inp || { thr: 0, brk: 0, steer: 0 }); else this.stepSafety(rcs.sc, dt, false); if (rcs.sc.gone) { rcs.sc = null; rcs.flag = 'green'; rcs.lastT = this.t; this.ev.push({ k: 'restart' }); if (this.rcHuman) this.ev.push({ k: 'scgone' }); } }
     if (rcs.med) { this.stepSafety(rcs.med, dt, true); if (rcs.med.gone) rcs.med = null; }
+    this.scPassCheck();
     const run = this.cars.filter(c => !c.dnf && !c.fin && !c.pit).sort((a, b) => b.dist - a.dist);
     for (const c of this.cars) c.aheadRun = null;
     run.forEach((c, k) => { c.aheadRun = k ? run[k - 1] : null; });
@@ -7479,6 +7499,7 @@ const Comm = {
         const L = { sc: 'La voiture de sécurité entre en piste ! Le peloton va se regrouper.', vsc: 'Voiture de sécurité virtuelle déclarée, tout le monde doit ralentir.', red: 'Drapeau rouge ! La course est interrompue !', vscend: 'Fin de la voiture de sécurité virtuelle, on repart !', scin: 'La voiture de sécurité rentre à la fin de ce tour. Attention à la relance !' }[ev.f];
         if (L) this.say(L, 3); break;
       }
+      case 'scpass': this.say(`${this.full(c)} a dépassé la voiture de sécurité : disqualifié !`, 3); break;
       case 'restart': this.say(P(['Drapeau vert ! La course est relancée !', 'Et c\'est reparti ! Relance réussie !']), 3); break;
       case 'rain': this.say('Les premières gouttes tombent sur le circuit ! La stratégie va être décisive.', 2); break;
       case 'lap':
@@ -8111,7 +8132,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V2.1.3';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V2.2.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
