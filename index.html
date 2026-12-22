@@ -4602,6 +4602,11 @@ const CarGLB = {
     };
     m.customProgramCacheKey = () => 'liv-' + t.id;
   },
+  // livrées complètes fournies (feuilles de texture d'un autre modèle, projetées sur la carrosserie de cette voiture) — jamais pour la Red Bull
+  SHEET: ['mercedes', 'ferrari', 'mclaren', 'alpine', 'haas', 'rb', 'audi', 'williams', 'aston', 'cadillac'],
+  sheetTex(id) {
+    const t = new THREE.TextureLoader().load('liv/' + id + '.jpg'); t.flipY = false; t.encoding = THREE.sRGBEncoding; t.anisotropy = maxAniso(); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+  },
   matsFor(t) {
     if (this.teamMats[t.id]) return this.teamMats[t.id];
     const rb = t.id === 'redbull', M = {};
@@ -4609,6 +4614,8 @@ const CarGLB = {
       const n = p.name; if (n in M) continue;
       let m = p.mat;
       if (/number/.test(n)) m = null; // remplacé par pilote
+      else if (!rb && /paint/.test(n) && m.map && this.SHEET.includes(t.id)) { m = m.clone(); m.map = this.sheetTex(t.id); m.metalness = .15; m.roughness = Math.max(m.roughness, .35); }
+      else if (!rb && /decals/.test(n) && this.SHEET.includes(t.id)) m = null; // les logos sont déjà dans la livrée
       else if (!rb && /paint/.test(n) && m.map) { const L = this.LIVERY[t.id]; m = m.clone(); m.map = this.recolor(p.mat.map, L ? { ...t, body: this.liveryTex(L), color: t.color } : t); m.metalness = .15; if (L) this.liveryShader(m, t); }
       else if (!rb && /redbull_color/.test(n)) { m = m.clone(); m.map = null; m.color.set(t.acc).convertSRGBToLinear(); }
       else if (!rb && /decals/.test(n)) { m = m.clone(); m.map = this.decals(t); }
@@ -8289,7 +8296,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V3.0.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V3.1.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
