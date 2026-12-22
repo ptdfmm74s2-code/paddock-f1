@@ -3429,6 +3429,46 @@ class World {
       }
     }
   }
+  cityGLB(cx, cz, size, clearance, grid, cell) {
+    const T = this.T, s = this.scene, info = T.info, Q = this.Q, L = City.list;
+    City.night(!!info.night);
+    // direction vers le point de piste le plus proche (pour tourner les façades vers la course)
+    const toTrack = (x, z) => { let best = 1e9, bi = 0; const gx = Math.floor(x / cell), gz = Math.floor(z / cell); for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const l = grid.get((gx + a) + ',' + (gz + b)); if (l) for (const i of l) { const d = Math.hypot(x - T.px[i], z - T.pz[i]); if (d < best) { best = d; bi = i; } } } return [T.px[bi] - x, T.pz[bi] - z]; };
+    // occupation du sol : pas deux immeubles l'un dans l'autre
+    const occ = new Map(), OC = 40, okAt = (x, z, r) => { const gx = Math.floor(x / OC), gz = Math.floor(z / OC); for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const l = occ.get((gx + a) + ',' + (gz + b)); if (l) for (const o of l) if (Math.hypot(x - o[0], z - o[1]) < r + o[2]) return false; } return true; };
+    const put = (x, z, r) => { const k = Math.floor(x / OC) + ',' + Math.floor(z / OC); if (!occ.has(k)) occ.set(k, []); occ.get(k).push([x, z, r]); };
+    const lists = {}, add = (name, M) => { (lists[name] = lists[name] || []).push(M); };
+    const pick = a => a[Math.floor(Math.random() * a.length)];
+    const plan = [
+      // [modèles, nombre, distance mini, distance maxi, échelle mini, échelle maxi, hauteur en plus, façade vers la piste]
+      [L.low, Q >= 2 ? 300 : 220, 30, 170, .85, 1.25, .35, true],
+      [L.mid, Q >= 2 ? 120 : 80, 70, 340, .75, 1.3, .25, true],
+      [L.tower, Q >= 2 ? 70 : 45, 140, 470, .7, 1.25, .3, false],
+    ];
+    for (const [names, n, dMin, dMax, s0, s1, hx, face] of plan) {
+      if (!names.length) continue;
+      let k = 0;
+      for (let tries = 0; tries < n * 30 && k < n; tries++) {
+        const nm = pick(names), P = Kit.protos[nm], sz = P.bb.getSize(new THREE.Vector3());
+        const x = cx + (Math.random() - .5) * size * .8, z = cz + (Math.random() - .5) * size * .8, d = clearance(x, z);
+        if (d < dMin || d > dMax) continue;
+        const sc = s0 + Math.random() * (s1 - s0), sy = sc * (1 + Math.random() * hx), r = Math.hypot(sz.x, sz.z) * sc * .5;
+        if (d < 24 + r || !okAt(x, z, r * .9)) continue; // l'immeuble entier reste loin de la piste et des stands
+        let [dx, dz] = face ? toTrack(x, z) : [Math.random() - .5, Math.random() - .5];
+        if (face) { const a = Math.atan2(dx, dz) + (Math.random() < .25 ? (Math.random() < .5 ? 1 : -1) * Math.PI / 2 : 0) + (Math.random() - .5) * .25; dx = Math.sin(a); dz = Math.cos(a); }
+        add(nm, Kit.mat(x, 0, z, dx, dz, sc, sy, sc)); put(x, z, r); k++;
+      }
+    }
+    // quelques monuments, chacun au plus une fois, loin derrière (ligne d'horizon)
+    const marks = L.mark.slice().sort(() => Math.random() - .5).slice(0, Q >= 2 ? 4 : 3);
+    for (const nm of marks) for (let tries = 0; tries < 400; tries++) {
+      const a = Math.random() * 6.283, rr = size * (.28 + Math.random() * .12), x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr, d = clearance(x, z);
+      if (d < 260 || !okAt(x, z, 60)) continue;
+      const [dx, dz] = toTrack(x, z); add(nm, Kit.mat(x, 0, z, dx, dz, 1, 1, 1)); put(x, z, 60); break;
+    }
+    // un seul lot par pièce pour toute la ville : peu d'appels de dessin, les immeubles hors champ ne coûtent presque rien
+    for (const nm in lists) Kit.place(s, nm, lists[nm], { cell: 1e6, maxScale: 1.6 });
+  }
   buildScenery() {
     const T = this.T, s = this.scene, info = T.info, Q = this.Q;
     const cx = (T.minX + T.maxX) / 2, cz = (T.minZ + T.maxZ) / 2, size = Math.max(T.maxX - T.minX, T.maxZ - T.minZ) + 1800;
@@ -3444,7 +3484,8 @@ class World {
       return best;
     };
     const M = new THREE.Matrix4(), C = new THREE.Color(), Qn = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-    if (info.street) {
+    if (info.street && Q >= 1 && City.ready()) this.cityGLB(cx, cz, size, clearance, grid, cell);
+    else if (info.street) {
       const n = Q ? 620 : 400;
       const winT = TEX.windows.clone(); winT.needsUpdate = true; winT.repeat.set(2, 3);
       const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: winT, roughness: .6, metalness: .1, emissive: info.night ? 0xffffff : 0, emissiveMap: info.night ? winT : null, emissiveIntensity: .7 }), n);
@@ -4632,6 +4673,50 @@ const Kit = {
     }
     return out;
   },
+};
+
+/* ---------------- IMMEUBLES IMPORTÉS ----------------
+   « Buildings » par Elbolillo et « New York Buildings » par sumitmangela (Sketchfab), licence CC BY 4.0,
+   textures recompressées (city-a.glb, city-b.glb). Chaque immeuble devient un prototype du kit :
+   base à y = 0, centré, façade (boutiques) vers +z, en mètres. */
+const City = {
+  st: 'off', list: { low: [], mid: [], tower: [], mark: [] },
+  avail() { return CarGLB.avail(); },
+  init() {
+    if (this.st !== 'off') return this.p;
+    if (!this.avail()) { this.st = 'na'; return this.p = Promise.resolve(); }
+    this.st = 'loading';
+    const one = (file, fn) => new Promise(res => new THREE.GLTFLoader().load(file, g => { try { fn(g); } catch (e) { this.err = e.message; } res(); }, null, e => { this.err = String(e && e.message || e); res(); }));
+    const take = (g, tag, scaleOf, kindOf) => {
+      g.scene.updateMatrixWorld(true);
+      let n = g.scene; while (n.children.length === 1) n = n.children[0];
+      for (const b of n.children) {
+        const bb = new THREE.Box3().setFromObject(b); if (bb.isEmpty()) continue;
+        const c = bb.getCenter(new THREE.Vector3()), k = scaleOf(b.name), kind = kindOf(b.name), parts = [];
+        b.traverse(o => {
+          if (!o.isMesh) return;
+          const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); geo.translate(-c.x, -bb.min.y, -c.z); if (k !== 1) geo.scale(k, k, k);
+          geo.computeBoundingSphere(); geo.computeBoundingBox();
+          const m = o.material; m.userData.lin = true; m.userData.kit = true; m.userData.city = true;
+          if (m.map) m.map.anisotropy = maxAniso();
+          parts.push({ geo, mat: m });
+        });
+        if (!parts.length) continue;
+        const pb = new THREE.Box3(); parts.forEach(p => pb.union(p.geo.boundingBox));
+        const name = tag + b.name; Kit.protos[name] = { parts, bb: pb }; this.list[kind].push(name);
+      }
+    };
+    this.p = Kit.loader().then(() => Promise.all([
+      one('city-a.glb', g => take(g, 'cityA:', () => 1, () => 'low')),
+      // New York : modèle à l'échelle réduite, remis en mètres (environ 45 à 75 m par unité selon le type)
+      one('city-b.glb', g => take(g, 'cityB:', nm => /^b\d/.test(nm) ? 42 : /^g\d/.test(nm) ? 44 : 70, nm => /^b\d/.test(nm) ? 'mid' : /^g\d/.test(nm) ? 'tower' : 'mark')),
+    ])).then(() => { this.st = this.list.low.length || this.list.mid.length ? 'ready' : 'error'; }).catch(() => { this.err = 'GLTFLoader'; this.st = 'error'; });
+    return this.p;
+  },
+  wait(ms = 15000) { return this.st === 'loading' ? Promise.race([this.p, new Promise(r => setTimeout(r, ms))]) : Promise.resolve(); },
+  ready() { return this.st === 'ready'; },
+  // allume les fenêtres la nuit (textures des façades en émissif)
+  night(on) { for (const k in Kit.protos) if (k.startsWith('city')) for (const p of Kit.protos[k].parts) { const m = p.mat; if (on) { m.emissive = new THREE.Color(0xffe6c0); m.emissiveMap = m.map; m.emissiveIntensity = .32; } else { m.emissive = new THREE.Color(0); m.emissiveMap = null; } m.needsUpdate = true; } },
 };
 
 /* ---------------- SAFETY CAR IMPORTÉE ----------------
@@ -8132,7 +8217,7 @@ const DISTS = [
   { k: '5', n: '5 tours', f: () => 5 }, { k: '15', n: '15 %', f: L => Math.max(5, Math.round(L * .15)) }, { k: '25', n: '25 %', f: L => Math.max(6, Math.round(L * .25)) },
   { k: '50', n: '50 %', f: L => Math.round(L * .5) }, { k: '100', n: '100 %', f: L => L },
 ];
-const APP_VER = 'V2.2.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
+const APP_VER = 'V2.3.0';  // V grosse.moyenne.petite : petite = chiffre de droite +1 ; moyenne = milieu +1 et droite à 0 ; grosse = gauche +1 et les deux autres à 0
 const QFMT = [{ k: 'court', n: 'Courtes', d: [360, 300, 240], h: 'Q1 6 min · Q2 5 min · Q3 4 min' }, { k: 'moyen', n: 'Moyennes', d: [600, 480, 360], h: 'Q1 10 min · Q2 8 min · Q3 6 min' }, { k: 'reel', n: 'Réelles', d: [1080, 900, 720], h: 'Q1 18 min · Q2 15 min · Q3 12 min (comme en vrai)' }];
 const fmtClock = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const AI_LV = [{ n: 'Facile', off: 5 }, { n: 'Normal', off: 2.2 }, { n: 'Difficile', off: .9 }, { n: 'Légende', off: 0 }];
@@ -8488,9 +8573,9 @@ function renderWeekend() {
 
 /* ---------------- DÉMARRAGE D'UNE SESSION ---------------- */
 function startSession(session) {
-  if (CarGLB.st !== 'loading' && Kit.st !== 'loading' && SafetyGLB.st !== 'loading' && WheelGLB.st !== 'loading' && MechGLB.st !== 'loading') return startSessionNow(session);
+  if (CarGLB.st !== 'loading' && Kit.st !== 'loading' && SafetyGLB.st !== 'loading' && WheelGLB.st !== 'loading' && MechGLB.st !== 'loading' && City.st !== 'loading') return startSessionNow(session);
   toast('Chargement des voitures et du décor…');
-  Promise.all([CarGLB.wait(), Kit.wait(), SafetyGLB.wait(), WheelGLB.wait(), MechGLB.p ? Promise.race([MechGLB.p, new Promise(r => setTimeout(r, 15000))]) : null]).then(() => startSessionNow(session));
+  Promise.all([CarGLB.wait(), Kit.wait(), SafetyGLB.wait(), WheelGLB.wait(), City.wait(), MechGLB.p ? Promise.race([MechGLB.p, new Promise(r => setTimeout(r, 15000))]) : null]).then(() => startSessionNow(session));
 }
 function startSessionNow(session) {
   const wk = Game.wk, T = getTrack(wk.gp), def = TRACKS[wk.gp], team = TEAM[wk.team];
@@ -9127,6 +9212,7 @@ function settingsModal(onClose) {
         <div class="opt"><label>Incidents aléatoires</label><div class="seg" id="st-inc"><button data-v="1" class="${p.incidents !== false ? 'on' : ''}">Oui</button><button data-v="0" class="${p.incidents === false ? 'on' : ''}">Non</button></div></div>
         <p class="muted" style="font-size:13px;margin:0">Accidents, casses, crevaisons de temps en temps, avec safety car, VSC ou drapeau rouge décidés par la direction de course.</p>
         <div class="opt"><label>Radio des autres écuries</label><div class="seg" id="st-o"><button data-v="1" class="${p.others ? 'on' : ''}">Oui</button><button data-v="0" class="${!p.others ? 'on' : ''}">Non</button></div></div>
+        <p class="muted" style="font-size:12px;margin:0">Immeubles des circuits en ville : « Buildings » par Elbolillo et « New York Buildings » par sumitmangela (Sketchfab), licence CC BY 4.0.</p>
         <p class="muted" style="font-size:12px;margin:0">Voitures détaillées : ${CarGLB.st === 'ready' ? 'chargées' : CarGLB.st === 'loading' ? 'chargement…' : CarGLB.st === 'na' ? 'disponibles dans l\'appli installée (site)' : CarGLB.st === 'off' ? 'qualité Moyenne ou plus' : 'échec du chargement' + (CarGLB.err ? ' (' + esc(String(CarGLB.err)) + ')' : '')}. Modèle 3D « 2026 Redbull RB22 » par Dave Love (Sketchfab), licence CC BY 4.0, allégé et recoloré pour chaque écurie. Roues « Formula 1 2012 Wheel » par Maxence Leret d'Aubigny (Sketchfab), licence CC BY 4.0. Safety Car « 2019 Mercedes-Benz AMG GTR Safety Car » par OUTPISTON (Sketchfab), licence CC BY-NC-SA 4.0. Grue « crane machine » par Abhijith Sajikumar (Sketchfab), licence CC BY 4.0. Mécaniciens « Car Mechanic Girl 2 » par tech.service.allwe (Sketchfab), licence CC BY 4.0. Piste et décor : « Cartoon Race Track - Oval » par RCC Design (Sketchfab), licence CC BY 4.0.</p>
         ${Admin.on() ? `        <div id="st-adm" style="display:grid;gap:12px;border:1px solid var(--line);border-radius:14px;padding:12px">
           <h4 style="margin:0;font-size:16px;font-weight:900">Accès réservé</h4>
@@ -9157,7 +9243,7 @@ function settingsModal(onClose) {
     $('#st-vd').onchange = e => { p.voiceDrv = e.target.value; if (p.voiceDrv.startsWith('nn:') && !p.neural) { p.neural = true; Store.savePrefs(p); draw(); } Store.savePrefs(p); };
     $('#st-vet').onclick = () => Speech.test('eng'); $('#st-vdt').onclick = () => Speech.test('drv');
     const seg = (id, fn) => $$('#' + id + ' button').forEach(b => b.onclick = () => { fn(b.dataset.v); Store.savePrefs(p); draw(); });
-    seg('st-v', v => p.voice = v === '1'); seg('st-q', v => { p.quality = +v; if (p.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); } });
+    seg('st-v', v => p.voice = v === '1'); seg('st-q', v => { p.quality = +v; if (p.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); City.init(); } });
     seg('st-s', v => { p.sound = v === '1'; if (Game.raf) { Sfx.init(); p.sound ? Sfx.engineOn() : Sfx.engineOff(); } });
     seg('st-o', v => p.others = v === '1');
     seg('st-inc', v => p.incidents = v === '1');
@@ -9636,7 +9722,7 @@ function updateRCDash() {
   if (Speech.ok) speechSynthesis.onvoiceschanged = () => { };
   AI.init();
   if (Game.prefs.neural) Neural.init();
-  if (Game.prefs.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); }
+  if (Game.prefs.quality >= 1) { CarGLB.init(); Kit.init(); SafetyGLB.init(); WheelGLB.init(); CraneGLB.init(); MechGLB.init(); City.init(); }
   document.addEventListener('pointerdown', () => Sfx.init(), { passive: true });
   I18N.init();
   renderHome();
